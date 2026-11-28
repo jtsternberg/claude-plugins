@@ -168,6 +168,12 @@ export HOTLINE_PASTE_BOX_TIMEOUT=3
 # probe (CMUX_FAKE_PROBE_SILENT=1) to exercise the timeout-then-continue branch,
 # instead of paying the shipped 8s (claude-plugins-bfbh).
 export HOTLINE_SURFACE_READY_TIMEOUT=1
+# Boot waits are accounted in integer ticks, so collapsing the per-tick sleep keeps
+# every poll and decision (wait-for-cmux_test.sh holds the shipped 1s default with
+# the knob unset). The submit settle fences a race only a real TUI has; the cmux
+# stub cannot lose an Enter to it.
+export HOTLINE_BOOT_POLL_SLEEP=0.02
+export HOTLINE_SUBMIT_SETTLE=0
 
 pass() { PASS=$((PASS + 1)); echo "  ✓ $1"; }
 fail() {

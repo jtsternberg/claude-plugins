@@ -101,6 +101,9 @@ export HOTLINE_SSH_CONTROL_HOME
 # this changes neither the iteration count nor any branch it takes.)
 export HOTLINE_HERDR_PANE_SETTLE=0
 export HOTLINE_POLL_SLEEP=0
+# wait-for-session.sh's twin of the knob above; its shipped 1s default is held by
+# wait-for-cmux_test.sh, which runs a case with it unset.
+export HOTLINE_BOOT_POLL_SLEEP=0.02
 export HOTLINE_PASTE_CONFIRM_TRIES=2
 export HOTLINE_PASTE_CONFIRM_SLEEP=0.05
 export HOTLINE_HERDR_FIRST_SETTLE=0
