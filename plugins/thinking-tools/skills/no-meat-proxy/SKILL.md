@@ -1,7 +1,6 @@
 ---
 name: no-meat-proxy
-description: 'Rewrite what you are about to hand the user so they can say it to a teammate in their own words, without opening a file. Manual invocation only — /thinking-tools:no-meat-proxy (Codex: $thinking-tools:no-meat-proxy) or "no meat proxy". Applies to the chat reply AND any draft headed to other humans (PR comment, issue, Slack).'
-disable-model-invocation: true
+description: 'Rewrite what you are about to hand the user so they can say it to a teammate in their own words, without opening a file. Use when writing a status update, summary, report, or any draft headed to other humans (PR comment, issue, Slack/chat post), or when the user says "no meat proxy" or runs /thinking-tools:no-meat-proxy (Codex: $thinking-tools:no-meat-proxy).'
 when_to_use: |
   A mid-task reset when the output has turned into raw dumps, or at the top of a session
   whose work will be read by other people.
