@@ -341,6 +341,13 @@ review/PR time; the `publish-release` runbook runs that scan at ship time.
   every failure path below it an explicit unwind (`session-cache.sh forget`) and
   check that a reshaped retry reaches it too.
   (claude-plugins-xick round 2 #4, claude-plugins-63om, 07ca971)
+- **Publish what a consumer reads before the marker it polls, and acknowledge only
+  what persisted.** hotline's waiter touched `done` before merging notes into
+  `response.json`, so a caller that waits on `done` and then reads the file missed
+  them. It also counted notes as relayed by array length, so a note it printed but
+  failed to save marked a different, later note as shown. Write every artifact
+  first, the completion marker last. Record acknowledgment by key, only for items
+  the consumer could actually see. (claude-plugins-gnnt, jtsternberg/claude-plugins#59)
 - **Every Drive v3 file call carries `supportsAllDrives=true`; `files.export` and
   the Docs API do not.** The gws rung of the gws skills omitted it on
   `files.create/get/update`, so shared-drive folders and docs 404'd as "File not
