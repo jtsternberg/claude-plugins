@@ -52,8 +52,10 @@
 # `you_should_know` array and/or `you_should_know_broken` string. Notes are
 # persisted in call_dir/you_should_know.jsonl, and stdout carries ALL notes
 # collected so far on every run, so a re-run can show one again. response.json
-# carries the same two fields (rewritten atomically, refreshed on every run) for a
-# caller that reads the file instead of stdout. Both are absent, and response.json
+# carries the same two fields (rewritten atomically before `done` is touched,
+# refreshed on every run) for a caller that reads the file instead of stdout. A
+# headless call's response.json and done are the launcher's, and stay unmerged
+# until a waiter runs: a headless callee has no terminal for the mod to note in. Both are absent, and response.json
 # is byte-identical, when there is nothing to relay (see scripts/you-should-know.sh).
 #
 # The emitted JSON is compact (single line) and re-validated via jq before
@@ -362,6 +364,40 @@ record_waiter_timeout() {   # $1 = which loop expired
 # shellcheck source=../../../scripts/you-should-know.sh
 source "$HOTLINE_SCRIPTS/you-should-know.sh"
 
+# Every note the callee's "You should know" mod showed since the dial, collected in
+# you_should_know.jsonl, goes into response.json too: a caller's own wrapper may run
+# this waiter and then read only the file. Merged BEFORE `done` is touched on every
+# path that writes response.json here, so a consumer that waits for done and reads
+# the file never sees it without them. A file with neither field and nothing to
+# relay is left untouched (byte-identical); one carrying a field from an earlier run
+# is refreshed, so a cleared `_broken` goes away with it.
+YSK_MERGED=false YSK_PERSISTED=false YSK_OUT=""
+ysk_merge_response() {
+  local f="$CALL_DIR/response.json" sid ysk merged
+  YSK_MERGED=true
+  jq -e . "$f" >/dev/null 2>&1 || return 0
+  sid=$(jq -r '.session_id // empty' "$f" 2>/dev/null) || sid=""
+  [[ -n "$sid" ]] || sid=$(tr -d '[:space:]' < "$CALL_DIR/session_id.txt" 2>/dev/null) || sid=""
+  ysk=$(ysk_relay "$CALL_DIR" "$sid") || ysk=""
+  jq -e '(.notes | length) > 0 or .broken != null' <<<"$ysk" >/dev/null 2>&1 || ysk=""
+  YSK_OUT="$ysk"
+  if [[ -z "$ysk" ]] && ! jq -e 'has("you_should_know") or has("you_should_know_broken")' "$f" >/dev/null 2>&1; then
+    return 0
+  fi
+  merged=$(ysk_onto "$f") || merged=""
+  [[ -n "$merged" ]] || return 0
+  if printf '%s\n' "$merged" > "$f.ysk.$$" 2>/dev/null && mv -f "$f.ysk.$$" "$f" 2>/dev/null; then
+    YSK_PERSISTED=true
+  fi
+  rm -f "$f.ysk.$$" 2>/dev/null || true
+  return 0
+}
+ysk_onto() { # <json-file> → it with YSK_OUT's fields in place of any old ones
+  jq -c --argjson y "${YSK_OUT:-null}" 'del(.you_should_know, .you_should_know_broken)
+    + (if ($y.notes // [] | length) > 0 then {you_should_know: $y.notes} else {} end)
+    + (if ($y.broken // null) != null then {you_should_know_broken: $y.broken} else {} end)' "$1"
+}
+
 emit_response_json() {
   # Re-emit as compact, validated JSON. If response.json is somehow
   # unparseable, jq exits non-zero with an error on stderr — we surface that
@@ -370,32 +406,17 @@ emit_response_json() {
     echo "response.json is not parseable JSON — hotline emission bug" >&2
     exit 1
   fi
-  # Every note the callee's "You should know" mod showed since the dial, collected
-  # in you_should_know.jsonl. They go into response.json too: a caller's own wrapper
-  # may run this waiter and then read only the file, and a note that reached stdout
-  # alone never reached that caller.
-  local sid ysk="" f="$CALL_DIR/response.json" merged
-  sid=$(jq -r '.session_id // empty' "$f" 2>/dev/null) || sid=""
-  [[ -n "$sid" ]] || sid=$(tr -d '[:space:]' < "$CALL_DIR/session_id.txt" 2>/dev/null) || sid=""
-  ysk=$(ysk_relay "$CALL_DIR" "$sid") || ysk=""
-  jq -e '(.notes | length) > 0 or .broken != null' <<<"$ysk" >/dev/null 2>&1 || ysk=""
-  # A file with neither field and nothing to relay is left untouched (byte-identical);
-  # one carrying a field from an earlier run is refreshed, so a cleared
-  # `_broken` goes away with it.
-  if [[ -z "$ysk" ]] && ! jq -e 'has("you_should_know") or has("you_should_know_broken")' "$f" >/dev/null 2>&1; then
-    jq -c . "$f"
-    return
+  $YSK_MERGED || ysk_merge_response
+  if [[ -n "$YSK_OUT" ]] && ! $YSK_PERSISTED; then
+    # The rewrite failed: stdout still carries the notes, but they are not counted
+    # as shown, so the next reader shows them again.
+    ysk_onto "$CALL_DIR/response.json"
+    return 0
   fi
-  [[ -n "$ysk" ]] || ysk='{"notes":[],"broken":null}'
-  merged=$(jq -c --argjson y "$ysk" 'del(.you_should_know, .you_should_know_broken)
-    + (if ($y.notes | length) > 0 then {you_should_know: $y.notes} else {} end)
-    + (if $y.broken != null then {you_should_know_broken: $y.broken} else {} end)' "$f") || merged=""
-  [[ -n "$merged" ]] || { jq -c . "$f"; return; }
-  if printf '%s\n' "$merged" > "$f.ysk.$$" 2>/dev/null; then
-    mv -f "$f.ysk.$$" "$f" 2>/dev/null || rm -f "$f.ysk.$$"
+  jq -c . "$CALL_DIR/response.json"
+  if [[ -n "$YSK_OUT" ]]; then
+    ysk_mark_relayed "$CALL_DIR" "$(jq '.notes | length' <<<"$YSK_OUT" 2>/dev/null || true)" || true
   fi
-  printf '%s\n' "$merged"
-  ysk_mark_relayed "$CALL_DIR" "$(jq '.notes | length' <<<"$ysk" 2>/dev/null || true)" || true
   return 0
 }
 
@@ -807,24 +828,28 @@ if $HERDR_MODE; then
       case $T_RC in
         0)   # turn complete
           printf '%s' "$T_OUT" > "$CALL_DIR/response.json"
+          ysk_merge_response
           touch "$CALL_DIR/done"
           emit_response_json
           exit 0
           ;;
         13)  # checkpoint reached — reply ready, work order unfinished, agent live
           printf '%s' "$T_OUT" > "$CALL_DIR/response.json"
+          ysk_merge_response
           touch "$CALL_DIR/done"
           emit_response_json
           exit 4
           ;;
         14)  # the callee ended its turn on a question — agent live for the answer
           printf '%s' "$T_OUT" > "$CALL_DIR/response.json"
+          ysk_merge_response
           touch "$CALL_DIR/done"
           emit_response_json
           exit 7
           ;;
         15)  # the turn ended on a STATUS word in no class — agent live, as on 14
           printf '%s' "$T_OUT" > "$CALL_DIR/response.json"
+          ysk_merge_response
           touch "$CALL_DIR/done"
           emit_response_json
           exit 9
@@ -1348,6 +1373,7 @@ if $CMUX_MODE; then
       case $T_RC in
         0)  # turn complete — T_OUT is {"session_id":..,"response":..}
           printf '%s' "$T_OUT" > "$CALL_DIR/response.json"
+          ysk_merge_response
           touch "$CALL_DIR/done"
           cleanup_workspace_and_script force
           emit_response_json
@@ -1358,6 +1384,7 @@ if $CMUX_MODE; then
           # already carries awaiting_review:true from the extractor) minus the
           # close: the caller replies into this same surface next.
           printf '%s' "$T_OUT" > "$CALL_DIR/response.json"
+          ysk_merge_response
           touch "$CALL_DIR/done"
           cleanup_script_only
           emit_response_json
@@ -1366,6 +1393,7 @@ if $CMUX_MODE; then
         14)  # the callee ended its turn on a question. Same delivery and same kept
           # surface as 13: the answer goes back into this session.
           printf '%s' "$T_OUT" > "$CALL_DIR/response.json"
+          ysk_merge_response
           touch "$CALL_DIR/done"
           cleanup_script_only
           emit_response_json
@@ -1373,6 +1401,7 @@ if $CMUX_MODE; then
           ;;
         15)  # an undeclared STATUS word ended the turn: same delivery as 14
           printf '%s' "$T_OUT" > "$CALL_DIR/response.json"
+          ysk_merge_response
           touch "$CALL_DIR/done"
           cleanup_script_only
           emit_response_json
@@ -1628,6 +1657,7 @@ if $CMUX_MODE; then
       if [[ "$LATEST_CLASS" == awaiting_review ]]; then
         jq -n --arg sid "$SESSION_ID" --arg resp "$RESPONSE" --argjson x "$SC_EXTRA" \
           '{session_id: $sid, response: $resp, awaiting_review: true} + $x' > "$CALL_DIR/response.json"
+        ysk_merge_response
         touch "$CALL_DIR/done"
         cleanup_script_only
         emit_response_json
@@ -1638,6 +1668,7 @@ if $CMUX_MODE; then
       if [[ "$LATEST_CLASS" == blocked ]]; then
         jq -n --arg sid "$SESSION_ID" --arg resp "$RESPONSE" --argjson x "$SC_EXTRA" \
           '{session_id: $sid, response: $resp, blocked: true} + $x' > "$CALL_DIR/response.json"
+        ysk_merge_response
         touch "$CALL_DIR/done"
         cleanup_script_only
         emit_response_json
@@ -1646,6 +1677,7 @@ if $CMUX_MODE; then
       if [[ "$LATEST_CLASS" == unknown ]]; then
         jq -n --arg sid "$SESSION_ID" --arg resp "$RESPONSE" --argjson x "$SC_EXTRA" \
           '{session_id: $sid, response: $resp, class: "unknown"} + $x' > "$CALL_DIR/response.json"
+        ysk_merge_response
         touch "$CALL_DIR/done"
         cleanup_script_only
         emit_response_json
@@ -1654,6 +1686,7 @@ if $CMUX_MODE; then
 
       jq -n --arg sid "$SESSION_ID" --arg resp "$RESPONSE" --argjson x "$SC_EXTRA" \
         '{session_id: $sid, response: $resp} + $x' > "$CALL_DIR/response.json"
+      ysk_merge_response
       touch "$CALL_DIR/done"
       cleanup_workspace_and_script force
 

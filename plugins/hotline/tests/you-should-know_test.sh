@@ -193,6 +193,24 @@ OUT=$(env HOME="$h" HOTLINE_POLL_SLEEP=0.1 bash "$WAIT" "$CD" --timeout 20 2>/de
 [[ $RC -eq 0 ]] && ! jq -e 'has("you_should_know") or has("you_should_know_broken")' <<<"$OUT" >/dev/null
 check "a note shown before the dial (a resumed session's) is not relayed" $? "rc=$RC out=$OUT"
 
+# The launcher honors a dial's hand-offs, but a claude -p callee must not inherit
+# them: its own dials would otherwise get this call's backdated seed.
+cat > "$T/bin/claude" <<STUB
+#!/usr/bin/env bash
+cat >/dev/null
+env > "$T/callee-env"
+jq -nc '{type:"result",session_id:"sess-h",result:"done\n\nSTATUS: WORK_COMPLETE"}'
+STUB
+printf '%s\n' '{"tag":"Heads up","line":"carried","explanation":"","shownAt":7}' > "$T/carry.jsonl"
+launch=$(env PATH="$T/bin:$PATH" HOME="$h" HOTLINE_CALL_HOME="$T/calls" HOTLINE_YSK_SEED_MS=4242 HOTLINE_YSK_CARRY="$T/carry.jsonl" \
+  bash "$DIAL_SCRIPTS/headless-call-async.sh" --cwd "$T/target" --prompt "do it" 2>/dev/null)
+CD=$(jq -r '.call_dir' <<<"$launch" 2>/dev/null)
+for _ in $(seq 1 100); do [[ -s "$T/callee-env" ]] && break; sleep 0.05; done
+[[ "$(cat "$CD/you_should_know_since.txt")" == 4242 && "$(jq -r '.line' "$CD/you_should_know.jsonl")" == carried ]] \
+  && [[ -s "$T/callee-env" ]] && ! grep -q '^HOTLINE_YSK_' "$T/callee-env"
+check "the launcher takes the dial's seed and carried notes; the callee's env has neither" $? \
+  "seed=$(cat "$CD/you_should_know_since.txt") env=$(grep HOTLINE_YSK_ "$T/callee-env" 2>/dev/null)"
+
 echo "waiter:"
 # A finished call dir with no transport.txt: the waiter takes its file-watch path,
 # and the relay treats the callee as interactive.
@@ -261,6 +279,47 @@ check "a truncated trailing line → earlier notes still shown, the new one coll
 ls "$CD"/you_should_know.jsonl.tmp.* >/dev/null 2>&1; [[ $? -ne 0 ]]
 check "no tmp file is left behind" $?
 
+# The relayed count is an acknowledgement, so it moves only once response.json
+# really holds the notes: a rename that fails leaves them unshown.
+h=$(new_home); CD=$(mk_call "$h"); store "$h" a "$(offer "$SID" $((NOW_MS + 10)) "persist first")"
+mkdir -p "$T/failmv"
+printf '#!/bin/sh\nfor a; do last=$a; done\ncase "$last" in *response.json) exit 1;; esac\nexec /bin/mv "$@"\n' > "$T/failmv/mv"
+chmod +x "$T/failmv/mv"
+cp "$CD/response.json" "$T/response.before"
+OUT=$(env PATH="$T/failmv:$PATH" HOME="$h" HOTLINE_POLL_SLEEP=0.1 bash "$WAIT" "$CD" --timeout 10 2>/dev/null); RC=$?
+[[ $RC -eq 0 && "$(jq -r '.you_should_know[0].line' <<<"$OUT")" == "persist first" ]] \
+  && cmp -s "$T/response.before" "$CD/response.json" && [[ ! -e "$CD/you_should_know_relayed.txt" ]] \
+  && ! ls "$CD"/response.json.ysk.* >/dev/null 2>&1
+check "a failed response.json rewrite → stdout still has the note, nothing marked relayed, no tmp left" $? \
+  "rc=$RC out=$OUT relayed=$(cat "$CD/you_should_know_relayed.txt" 2>/dev/null) file=$(cat "$CD/response.json")"
+wait_on "$h" "$CD"
+[[ "$(jq -r '.you_should_know[0].line' "$CD/response.json")" == "persist first" && "$(cat "$CD/you_should_know_relayed.txt" 2>/dev/null)" == 1 ]]
+check "…and the next run persists it, then marks it relayed" $? "file=$(cat "$CD/response.json")"
+
+# A consumer that waits for `done` and then reads response.json (a caller's own
+# wrapper) must find the notes already there: the waiter itself writes both here.
+h=$(new_home)
+CD=$(mktemp -d "$T/calls/tcall-XXXXXX")
+TCWD="/fake/callee/ysk"; TENC=$(printf '%s' "$TCWD" | sed 's|[^a-zA-Z0-9]|-|g')
+mkdir -p "$h/.claude/projects/$TENC" "$T/cmuxbin"
+TN=yskordering0001
+printf '%s\n' '{"type":"user","isSidechain":false,"sessionId":"'"$SID"'","message":{"content":"[CALL_ID: '"$TN"'] hi"}}' \
+  '{"type":"assistant","isSidechain":false,"sessionId":"'"$SID"'","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"the answer\nSTATUS: DONE call_id='"$TN"'"}]}}' \
+  > "$h/.claude/projects/$TENC/$SID.jsonl"
+echo "$TCWD" > "$CD/cwd.txt"; echo "$SID" > "$CD/session_id.txt"; echo "$TN" > "$CD/call_id.txt"
+echo "w1:s1" > "$CD/surface_ref.txt"; echo true > "$CD/keep_workspace.txt"
+printf '%s\n' "$NOW_MS" > "$CD/you_should_know_since.txt"
+printf '#!/bin/sh\nexit 0\n' > "$T/cmuxbin/cmux"; chmod +x "$T/cmuxbin/cmux"
+store "$h" a "$(offer "$SID" $((NOW_MS + 10)) "there before done")"
+( while [[ ! -e "$CD/done" ]]; do sleep 0.01; done; cp "$CD/response.json" "$T/seen-at-done.json" ) & POLLER=$!
+OUT=$(env -u CLAUDE_CONFIG_DIR -u HOTLINE_CLAUDE_CONFIG_DIR -u AGENT_CLAUDE_CONFIG_DIRS -u HOTLINE_CLAUDE_CONFIG_DIRS \
+  PATH="$T/cmuxbin:$PATH" HOME="$h" bash "$WAIT" "$CD" --timeout 20 --submit-deadline 6 2>/dev/null); RC=$?
+wait "$POLLER" 2>/dev/null
+[[ $RC -eq 0 && "$(jq -r '.you_should_know[0].line' "$T/seen-at-done.json" 2>/dev/null)" == "there before done" \
+   && "$(jq -r '.response' "$T/seen-at-done.json")" == *"the answer"* ]]
+check "a consumer that waits for done, then reads response.json, sees the notes" $? \
+  "rc=$RC out=$OUT seen=$(cat "$T/seen-at-done.json" 2>/dev/null)"
+
 echo "concurrency:"
 h=$(new_home); CD=$(mk_call "$h"); store "$h" a "$(offer "$SID" $((NOW_MS + 10)) "only one")"
 pids=()
@@ -273,8 +332,8 @@ h=$(new_home); CD=$(mk_call "$h"); store "$h" a "$(offer "$SID" $((NOW_MS + 30))
 printf '%s\n' "$(jq -nc --argjson at $((NOW_MS + 5)) '{tag:"Heads up", line:"earlier", explanation:"", shownAt:$at}')" > "$CD/you_should_know.jsonl"
 mkdir "$CD/you_should_know.lock"
 OUT=$(HOME="$h" HOTLINE_YSK_LOCK_TRIES=2 ysk_relay "$CD" "$SID")
-[[ "$(jq -c '[.notes[].line]' <<<"$OUT")" == '["earlier"]' && "$(wc -l < "$CD/you_should_know.jsonl" | tr -d ' ')" == 1 ]]
-check "a held lock → collection skipped this run, earlier notes still shown" $? "out=$OUT"
+[[ "$(jq -c '[.notes[].line]' <<<"$OUT")" == '["earlier","late"]' && "$(wc -l < "$CD/you_should_know.jsonl" | tr -d ' ')" == 1 ]]
+check "a held lock → collection skipped this run, the note read is still shown after the collected ones" $? "out=$OUT"
 rmdir "$CD/you_should_know.lock"
 
 h=$(new_home); CD=$(mk_call "$h"); store "$h" a "$(jq -nc --arg s "$SID" '{sessions:[{id:$s, view:{kind:"glowing"}}]}')"

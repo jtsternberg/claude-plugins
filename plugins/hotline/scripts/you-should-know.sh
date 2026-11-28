@@ -13,8 +13,8 @@
 #                      [--transcript <jsonl>] [--headless]
 #   → {"notes":[{"tag","line","explanation","shownAt"}],"broken":null|"<reason>"}
 #
-# Source it for the call-dir glue: ysk_mark_seed (launchers), ysk_relay (waiter,
-# call-status) and ysk_late / ysk_mark_relayed (a follow-up dial).
+# Source it for the call-dir glue: ysk_mark_seed (launchers), ysk_relay (waiter),
+# ysk_late (a follow-up dial, call-status) and ysk_mark_relayed (waiter, dial).
 #
 # What the mod keeps, in <plugins dir>/store/cc-plugin-you-should-know_builtin-<hash>.json
 # (the hash changes across Claude Code releases, hence the glob):
@@ -55,13 +55,24 @@ YSK_MARK_FILE=you_should_know_since.txt
 
 # A call dir's seed: notes shown at or before it are not relayed. Written once at
 # dial time and never moved, so a resumed or adopted session's older notes never
-# reach this caller. A follow-up dial exports HOTLINE_YSK_SEED_MS, taken before it
-# read the previous exchange's late notes: a note shown between that read and the
-# launcher writing this seed would otherwise belong to neither exchange.
+# reach this caller. Two hand-offs from a follow-up dial to its launcher, both set
+# by dial.sh only (it unsets them on entry, and the headless launcher scrubs them
+# from the callee, so a callee's own dials never inherit them):
+#   HOTLINE_YSK_SEED_MS — taken before the dial read the previous exchange's late
+#     notes: a note shown between that read and this seed would otherwise belong
+#     to neither exchange.
+#   HOTLINE_YSK_CARRY — a file of the previous exchange's still-unshown notes. They
+#     become this call's first collected notes, written before the follow-up is
+#     delivered, so a dial killed after delivery (the prompt wipes the store) still
+#     leaves them for this call's waiter.
 ysk_mark_seed() { # <call-dir>
   [[ -d "${1:-}" && ! -e "$1/$YSK_MARK_FILE" ]] || return 0
-  local at="${HOTLINE_YSK_SEED_MS:-}"
+  local at="${HOTLINE_YSK_SEED_MS:-}" carry="${HOTLINE_YSK_CARRY:-}"
   [[ "$at" =~ ^[0-9]+$ ]] || at="$(date +%s)000"
+  if [[ -n "$carry" && -s "$carry" && ! -e "$1/$YSK_NOTES_FILE" ]]; then
+    { cp "$carry" "$1/$YSK_NOTES_FILE.tmp.$$" && mv -f "$1/$YSK_NOTES_FILE.tmp.$$" "$1/$YSK_NOTES_FILE"; } 2>/dev/null || true
+    rm -f "$1/$YSK_NOTES_FILE.tmp.$$" 2>/dev/null || true
+  fi
   printf '%s\n' "$at" > "$1/$YSK_MARK_FILE" 2>/dev/null || true
 }
 
@@ -70,7 +81,8 @@ ysk_mark_seed() { # <call-dir>
 # waiter killed between reading and emitting loses nothing, at the price of a
 # re-run showing a note again. The append is read-dedupe-write, so it runs under a
 # per-call mkdir lock; a run that cannot get it within HOTLINE_YSK_LOCK_TRIES
-# tenths of a second skips collecting rather than holding up the waiter.
+# tenths of a second skips collecting rather than holding up its caller, and
+# still prints what it read.
 YSK_NOTES_FILE=you_should_know.jsonl
 
 _ysk_lock() { # <lock-dir> → 0 when held
@@ -120,7 +132,12 @@ ysk_relay() { # <call-dir> <callee-session-id>
     rmdir "$lock" 2>/dev/null
   fi
   broken=$(jq -c '.broken' <<<"$out")
-  _ysk_collected "$f" | jq -sc --argjson b "$broken" '{notes: ., broken: $b}'
+  # A run that skipped collecting still shows what it read, after the collected
+  # ones: the store may not hold it by the next run.
+  { _ysk_collected "$f"; jq -c '.notes[]' <<<"$out"; } \
+    | jq -sc --argjson b "$broken" 'reduce .[] as $n ({seen: {}, out: []};
+        "\($n.shownAt)\u0000\($n.line)" as $k
+        | if .seen[$k] then . else .seen[$k] = true | .out += [$n] end) | {notes: .out, broken: $b}'
 }
 
 # How many of a call's collected notes a caller has been shown. Collection only
