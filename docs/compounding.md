@@ -420,7 +420,7 @@ review/PR time; the `publish-release` runbook runs that scan at ship time.
   passed on a stub socket that never bound, and a fast-fail case passed by waiting out
   its whole budget. Match the text only the intended branch writes, and treat a case
   that is suddenly slow as one that may be taking the wrong exit. (claude-plugins-yd0z,
-  f70c6e7, b10d4ae)
+  jtsternberg/claude-plugins#60)
 - **A count guard is derived from the tree, or it is a mask.** A hardcoded
   expected-count check the tree has outgrown fails before every check behind it: the
   50-skill guard in `compare-skill-descriptions.mjs` hid a 21-skill-stale proposals
