@@ -783,7 +783,9 @@ stale_n=0
 for stale in screen_pasted_placeholder screen_queued screen_scrolled screen_scrolled_box_visible; do
   stale_n=$((stale_n + 1))
   confirm_case "stale$stale_n" notarget "$stale" "$stale"
-  [[ "$CONFIRM_OUT" == *'"delivered":false'* ]] \
+  # "never appeared" is the confirmation tiers' own verdict; a refused paste is
+  # delivered:false too, and must not pass for it.
+  [[ "$CONFIRM_OUT" == *'"delivered":false'* && "$CONFIRM_OUT" == *"never appeared"* ]] \
     && pass "a $stale marker already on screen before the paste does NOT confirm it" \
     || fail "a $stale marker already on screen before the paste does NOT confirm it" "out: $CONFIRM_OUT"
 done

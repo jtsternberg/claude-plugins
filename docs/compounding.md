@@ -414,6 +414,13 @@ review/PR time; the `publish-release` runbook runs that scan at ship time.
   would spin-loop in production. Give the env var one case that runs with it unset,
   and prove "waited the whole budget" from the timeout branch's own message, which
   the early-give-up branch cannot produce. (claude-plugins-fhn3)
+- **A case that expects a failure asserts the failure it means, not just that one
+  happened.** A refused setup or a patient timeout satisfies "delivered:false" or a
+  bare `grep "input box"` as well as the gate under test does: two stale-marker cases
+  passed on a stub socket that never bound, and a fast-fail case passed by waiting out
+  its whole budget. Match the text only the intended branch writes, and treat a case
+  that is suddenly slow as one that may be taking the wrong exit. (claude-plugins-yd0z,
+  f70c6e7, b10d4ae)
 - **A count guard is derived from the tree, or it is a mask.** A hardcoded
   expected-count check the tree has outgrown fails before every check behind it: the
   50-skill guard in `compare-skill-descriptions.mjs` hid a 21-skill-stale proposals
