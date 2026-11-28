@@ -228,7 +228,8 @@ skills/listen-slack/scripts/listen.sh post --to agent-notifications --listen --t
 # Listen on an earlier message by ts or permalink
 skills/listen-slack/scripts/listen.sh listen --to agent-notifications 1763502924.627409 --timeout 2h
 
-# Ack in the thread (never wakes the listener), then listen on the parent again
+# Ack in the thread (never wakes the listener), then listen on the parent again —
+# a reply sent while you acked is still delivered
 skills/listen-slack/scripts/listen.sh post --to agent-notifications --thread-ts 1763502924.627409 'On it.'
 
 # Stop listening and take the ear down

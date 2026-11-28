@@ -241,17 +241,22 @@ if [[ $(( $(date +%s) - START )) -ge 2 ]] && [[ "$(calls | grep -c '^conversatio
 else fail "the timeout waits its whole budget, polling more than once"; fi
 if calls | grep -q "^reactions.remove .*timestamp=$PARENT name=ear"; then pass "timeout removes the ear"; else fail "timeout removes the ear"; fi
 
-# A human reply after the agent's latest ack wakes it; one before does not.
+# The human adds B while the agent acks the reply it was woken for (A): the ack
+# is newer than B, so a baseline that advanced on the ack would lose B for good.
 reset_stub
 printf '%s\n' "$ACK_TS" > "$SANDBOX/state/AGENT.$CH.posted"
+printf '%s\n' "1763500100.000200" > "$SANDBOX/state/AGENT.$CH.seen"
 replies "" "[$PARENT_MSG,
-  {\"ts\":\"1763500100.000200\",\"user\":\"UHUMAN\",\"text\":\"before ack\"},
+  {\"ts\":\"1763500100.000200\",\"user\":\"UHUMAN\",\"text\":\"reply A\"},
+  {\"ts\":\"1763500200.000250\",\"user\":\"UHUMAN\",\"text\":\"reply B during ack\"},
   {\"ts\":\"$ACK_TS\",\"bot_id\":\"BSELF\",\"user\":\"UBOTSELF\",\"text\":\"ack\"},
-  {\"ts\":\"1763500400.000400\",\"user\":\"UHUMAN\",\"text\":\"after ack\"}]"
+  {\"ts\":\"1763500400.000400\",\"user\":\"UHUMAN\",\"text\":\"reply C after ack\"}]"
 run bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 30
-if [[ $STATUS -eq 0 ]] && grep -q "after ack" <<<"$OUT" && ! grep -q "before ack" <<<"$OUT"; then
-  pass "the baseline is the agent's latest message in the thread"
-else fail "the baseline is the agent's latest message in the thread ($STATUS: $OUT)"; fi
+if [[ $STATUS -eq 0 ]] && grep -q "2 new human replies" <<<"$OUT" && grep -q "reply B during ack" <<<"$OUT" \
+   && grep -q "reply C after ack" <<<"$OUT" && ! grep -q "reply A" <<<"$OUT" \
+   && calls | grep -q "^reactions.add .*timestamp=1763500200.000250 name=eyes"; then
+  pass "a reply sent while the agent acked is delivered; the ack never advances the baseline"
+else fail "a reply sent while the agent acked is delivered; the ack never advances the baseline ($STATUS: $OUT)"; fi
 
 # ---- post --listen: no gap between posting and listening --------------------
 reset_stub

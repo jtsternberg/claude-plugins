@@ -27,9 +27,9 @@
 # Human reply: a thread message newer than the baseline that has a user, no
 # bot_id, no subtype other than thread_broadcast/file_share, was not posted by
 # this script, and has not already been marked seen (:eyes:) by it. The
-# default baseline is the newest message in the thread that is NOT a human
-# reply (the parent, a bot post, an ack sent with `post`) — the thread as of
-# the agent's last post — so a reply that landed between `post` and `listen`
+# default baseline is the newest reply this script already delivered (marked
+# seen), or the parent when none was — never the agent's own ack, so a reply
+# that landed between delivery and the ack, or between `post` and `listen`,
 # still counts. --since <ts> overrides.
 #
 # Auth: --to <role> reads SLACK_LISTEN_TOKEN_<ROLE> (a bot xoxb- or user xoxp-
@@ -432,10 +432,13 @@ JQ_HUMAN='
 		and (seen | not);
 '
 
+# Only a delivery advances the baseline. An ack is newer than any reply the
+# human sent while the agent was composing it, so basing on the agent's own
+# posts would skip those replies for good.
 auto_baseline() {
 	jq -r --arg parent "$TARGET_TS" --rawfile posted "$POSTED" --rawfile seenlog "$SEEN_LOG" --arg seen_name "$SEEN" \
 		--arg self_user "$SELF_USER" --arg self_bot "$SELF_BOT" \
-		"$JQ_HUMAN"' [ .[] | select(human | not) | .ts ] + [$parent] | max' "$THREAD"
+		"$JQ_HUMAN"' [ .[] | select(.ts != $parent and seen) | .ts ] + [$parent] | max' "$THREAD"
 }
 
 new_replies() { # baseline → JSON array of human replies newer than it
@@ -615,7 +618,7 @@ cmd_listen() {
 		printf 'token:    %s\n' "$TOKEN_SOURCE"
 		printf 'channel:  %s\n' "$CHANNEL"
 		printf 'message:  %s\n' "$TARGET_TS"
-		printf 'baseline: %s\n' "${SINCE:-auto (newest non-human message in the thread)}"
+		printf 'baseline: %s\n' "${SINCE:-auto (newest reply already delivered, else the parent)}"
 		printf 'interval: %ss\n' "$INTERVAL"
 		printf 'timeout:  %ss\n' "$timeout_s"
 		printf 'state:    %s\n' "$PIDFILE"

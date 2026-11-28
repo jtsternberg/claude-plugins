@@ -54,7 +54,7 @@ SKILL_DIR="${CLAUDE_SKILL_DIR}"
 bash "$SKILL_DIR/scripts/listen.sh" post --to agent-notifications --listen --text-file /tmp/update.txt
 ```
 
-A reply that lands before the listener's first read still counts: the baseline is the thread as of the agent's last message in it, not the moment listening began.
+A reply that lands before the listener's first read still counts: the baseline is the newest reply the script already delivered (the parent when none was), not the moment listening began.
 
 The message rides a file or stdin, not argv, for the same reason as in `notify-slack`. Slack markup is not Markdown — `*bold*`, `<url|label>`, no headings or tables; the `collab-tools` plugin's `temp-draft` skill carries the reference at `references/slack-formatting.md`.
 
@@ -87,6 +87,8 @@ SKILL_DIR="${CLAUDE_SKILL_DIR}"
 bash "$SKILL_DIR/scripts/listen.sh" post --to agent-notifications --thread-ts 1763502924.627409 'On it — will report back here.'
 bash "$SKILL_DIR/scripts/listen.sh" listen --to agent-notifications 1763502924.627409
 ```
+
+A reply the human sends while you compose the ack is not lost: the ack never moves the baseline, so the next `listen` delivers it at once.
 
 The agent's own messages never wake it: anything with a `bot_id` (the bot token's posts, the notify webhook's posts) and anything `post` sent is excluded, and replies already marked :eyes: are not reported twice. With a user token, the agent's posts carry the human's own user id, so `post` journals each `ts` it sends to keep them apart; post through this script rather than by other means when listening with a user token.
 
