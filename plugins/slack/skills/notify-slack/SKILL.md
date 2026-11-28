@@ -91,7 +91,7 @@ bash "$SKILL_DIR/scripts/notify.sh" --to alerts 'Disk at 91% on build-02.'
 
 ## Replying in a thread
 
-A webhook post returns no timestamp, so the `ts` to reply under has to come from somewhere else — in this plugin, from the companion `read-slack` skill, whose `thread` and `history` output carries it.
+A webhook post returns no timestamp, so the `ts` to reply under has to come from somewhere else — in this plugin, from the companion `read-slack` skill, whose `thread` and `history` output carries it, or from the companion `listen-slack` skill, whose `post` prints the `ts` of each message it sends.
 
 ```bash
 # Codex: this path resolves under Claude Code; substitute the directory containing this SKILL.md.

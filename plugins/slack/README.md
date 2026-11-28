@@ -137,7 +137,7 @@ skills/notify-slack/scripts/notify.sh --to agent-notifications 'nightly run star
 # Inspect the exact payload and destination without sending
 skills/notify-slack/scripts/notify.sh --to agent-notifications --dry-run --text-file /tmp/summary.md
 
-# Reply in a thread (get the ts from read-slack)
+# Reply in a thread (get the ts from read-slack, or from listen-slack's post output)
 skills/notify-slack/scripts/notify.sh --to agent-notifications --thread-ts 1763502924.627409 'Fixed in 3ecbf8920.'
 
 # Block Kit layout; --text is the notification fallback line
