@@ -13,7 +13,8 @@
 #                      [--transcript <jsonl>] [--headless]
 #   → {"notes":[{"tag","line","explanation","shownAt"}],"broken":null|"<reason>"}
 #
-# Source it for the call-dir glue: ysk_mark_seed (launchers) and ysk_relay (waiter).
+# Source it for the call-dir glue: ysk_mark_seed (launchers), ysk_relay (waiter,
+# call-status) and ysk_late / ysk_mark_relayed (a follow-up dial).
 #
 # What the mod keeps, in <plugins dir>/store/cc-plugin-you-should-know_builtin-<hash>.json
 # (the hash changes across Claude Code releases, hence the glob):
@@ -54,10 +55,14 @@ YSK_MARK_FILE=you_should_know_since.txt
 
 # A call dir's seed: notes shown at or before it are not relayed. Written once at
 # dial time and never moved, so a resumed or adopted session's older notes never
-# reach this caller.
+# reach this caller. A follow-up dial exports HOTLINE_YSK_SEED_MS, taken before it
+# read the previous exchange's late notes: a note shown between that read and the
+# launcher writing this seed would otherwise belong to neither exchange.
 ysk_mark_seed() { # <call-dir>
   [[ -d "${1:-}" && ! -e "$1/$YSK_MARK_FILE" ]] || return 0
-  printf '%s000\n' "$(date +%s)" > "$1/$YSK_MARK_FILE" 2>/dev/null || true
+  local at="${HOTLINE_YSK_SEED_MS:-}"
+  [[ "$at" =~ ^[0-9]+$ ]] || at="$(date +%s)000"
+  printf '%s\n' "$at" > "$1/$YSK_MARK_FILE" 2>/dev/null || true
 }
 
 # Collect-then-show. New notes are appended to call_dir/you_should_know.jsonl
@@ -116,6 +121,35 @@ ysk_relay() { # <call-dir> <callee-session-id>
   fi
   broken=$(jq -c '.broken' <<<"$out")
   _ysk_collected "$f" | jq -sc --argjson b "$broken" '{notes: ., broken: $b}'
+}
+
+# How many of a call's collected notes a caller has been shown. Collection only
+# appends (dedupe keeps the first copy), so they are a prefix of the file. Written
+# after the output is printed: a run killed in between shows them again, never
+# drops them.
+YSK_RELAYED_FILE=you_should_know_relayed.txt
+
+ysk_mark_relayed() { # <call-dir> <count>
+  local cur
+  [[ -d "${1:-}" && "${2:-}" =~ ^[0-9]+$ ]] || return 0
+  [[ -f "$1/$YSK_RELAYED_FILE" ]] && { cur=$(tr -dc "0-9" < "$1/$YSK_RELAYED_FILE" 2>/dev/null) || cur=""; }
+  (( $2 > ${cur:-0} )) || return 0
+  printf '%s\n' "$2" > "$1/$YSK_RELAYED_FILE" 2>/dev/null || true
+}
+
+# A follow-up dial's read of the PREVIOUS exchange. The mod's check runs in the
+# background, so a note can land after the callee's final STATUS, once that
+# exchange's waiter has returned; and the follow-up prompt counts toward the two
+# that wipe a note, so the dial reads before it delivers. Prints
+# {"notes":[collected but never shown],"broken":…,"collected":<n>}, or nothing
+# when there is nothing to show; hand `collected` to ysk_mark_relayed once printed.
+ysk_late() { # <call-dir> <callee-session-id>
+  local out shown
+  out=$(ysk_relay "$1" "$2") || out=""
+  [[ -n "$out" ]] || return 0
+  [[ -f "$1/$YSK_RELAYED_FILE" ]] && { shown=$(tr -dc "0-9" < "$1/$YSK_RELAYED_FILE" 2>/dev/null) || shown=""; }
+  jq -c --argjson k "${shown:-0}" '{notes: .notes[$k:], broken, collected: (.notes | length)}
+    | select((.notes | length) > 0 or .broken != null)' <<<"$out" 2>/dev/null || true
 }
 
 # The collected notes, one per line, skipping any line that does not parse.

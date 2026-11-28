@@ -206,9 +206,12 @@ mk_call() { # <home> → call dir with a delivered response
 wait_on() { OUT=$(env HOME="$1" HOTLINE_POLL_SLEEP=0.1 bash "$WAIT" "$2" --timeout 10 2>/dev/null); RC=$?; }
 
 h=$(new_home); CD=$(mk_call "$h"); store "$h" a "$(offer "$SID" $((NOW_MS - 10)))"
+cp "$CD/response.json" "$T/response.before"
 wait_on "$h" "$CD"
 [[ $RC -eq 0 && "$OUT" == "$(jq -c . "$CD/response.json")" ]]
 check "no new note → output byte-identical to response.json" $? "rc=$RC out=$OUT"
+cmp -s "$T/response.before" "$CD/response.json" && [[ ! -e "$CD/you_should_know_relayed.txt" ]]
+check "no new note → response.json byte-identical on disk, nothing marked relayed" $?
 rm "$CD/you_should_know_since.txt"; store "$h" a "$(offer "$SID" $((NOW_MS + 10)))"
 wait_on "$h" "$CD"
 [[ $RC -eq 0 && "$OUT" == "$(jq -c . "$CD/response.json")" ]]
@@ -219,18 +222,24 @@ wait_on "$h" "$CD"
 [[ $RC -eq 0 && "$(jq -r '.you_should_know[0].line' <<<"$OUT")" == "the migration order check will fail" \
    && "$(jq -r '.response' <<<"$OUT")" == "the answer" ]] && ! jq -e 'has("you_should_know_broken")' <<<"$OUT" >/dev/null
 check "a new note is delivered as an additive you_should_know array" $? "rc=$RC out=$OUT"
-[[ "$(wc -l < "$CD/you_should_know.jsonl" | tr -d ' ')" == 1 && "$(cat "$CD/you_should_know_since.txt")" == "$NOW_MS" ]] \
-  && ! jq -e 'has("you_should_know")' "$CD/response.json" >/dev/null
-check "the note is collected in you_should_know.jsonl; the seed and response.json are untouched" $? \
+[[ "$(wc -l < "$CD/you_should_know.jsonl" | tr -d ' ')" == 1 && "$(cat "$CD/you_should_know_since.txt")" == "$NOW_MS" ]]
+check "the note is collected in you_should_know.jsonl; the seed is untouched" $? \
   "notes=$(cat "$CD/you_should_know.jsonl" 2>/dev/null) seed=$(cat "$CD/you_should_know_since.txt")"
+# A caller's wrapper that runs the waiter and then reads only the file.
+[[ "$(cat "$CD/response.json")" == "$OUT" && "$(jq -r '.you_should_know[0].line' "$CD/response.json")" == "the migration order check will fail" \
+   && "$(jq -r '.response' "$CD/response.json")" == "the answer" && "$(cat "$CD/you_should_know_relayed.txt")" == 1 ]] \
+  && ! ls "$CD"/response.json.ysk.* >/dev/null 2>&1
+check "response.json carries the same note for a consumer that reads only the file; 1 marked relayed" $? \
+  "file=$(cat "$CD/response.json") relayed=$(cat "$CD/you_should_know_relayed.txt" 2>/dev/null)"
 wait_on "$h" "$CD"
 [[ "$(jq -c '[.you_should_know[].line]' <<<"$OUT")" == '["the migration order check will fail"]' \
    && "$(wc -l < "$CD/you_should_know.jsonl" | tr -d ' ')" == 1 ]]
 check "a re-run shows the collected note again, without collecting it twice" $? "out=$OUT"
 store "$h" a "$(offer "$SID" $((NOW_MS + 20)) "a later note")"
 wait_on "$h" "$CD"
-[[ "$(jq -c '[.you_should_know[].line]' <<<"$OUT")" == '["the migration order check will fail","a later note"]' ]]
-check "a later note on a re-run is shown with every earlier one" $? "out=$OUT"
+[[ "$(jq -c '[.you_should_know[].line]' <<<"$OUT")" == '["the migration order check will fail","a later note"]' \
+   && "$(jq -c '[.you_should_know[].line]' "$CD/response.json")" == '["the migration order check will fail","a later note"]' ]]
+check "a later note on a re-run is shown with every earlier one, in stdout and response.json" $? "out=$OUT"
 
 # A waiter killed after reading but before printing: the store has since moved on
 # to a newer note (it keeps only the latest), yet the first one is not lost.
@@ -273,6 +282,12 @@ wait_on "$h" "$CD"
 [[ $RC -eq 0 && "$(jq -r '.you_should_know_broken' <<<"$OUT")" == "maybe the you-should-know relay is broken"* ]] \
   && ! jq -e 'has("you_should_know")' <<<"$OUT" >/dev/null
 check "a broken store → you_should_know_broken, exit code unchanged" $? "rc=$RC out=$OUT"
+[[ "$(jq -r '.you_should_know_broken' "$CD/response.json")" == "maybe the you-should-know relay is broken"* ]]
+check "the broken string reaches response.json too" $? "file=$(cat "$CD/response.json")"
+store "$h" a "$(offer "$SID" $((NOW_MS - 10)))"
+wait_on "$h" "$CD"
+[[ "$OUT" == '{"session_id":"'"$SID"'","response":"the answer"}' && "$(cat "$CD/response.json")" == "$OUT" ]]
+check "a store that reads again → the stale _broken field leaves response.json" $? "out=$OUT file=$(cat "$CD/response.json")"
 
 h=$(new_home); CD=$(mk_call "$h"); echo codex > "$CD/agent_kind.txt"; store "$h" a "$(offer "$SID" $((NOW_MS + 10)))"
 wait_on "$h" "$CD"; [[ "$OUT" == "$(jq -c . "$CD/response.json")" ]]
