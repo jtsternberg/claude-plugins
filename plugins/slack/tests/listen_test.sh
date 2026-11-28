@@ -157,6 +157,21 @@ run env -u SLACK_LISTEN_TOKEN_AGENT SLACK_LISTEN_TOKEN_OP_REF_AGENT='op://vault/
 if [[ $STATUS -eq 0 ]] && [[ "$(cat "$SANDBOX/op-argv")" == "read op://vault/item/field" ]]; then
   pass "without an account var the op ref is read plainly (op honours OP_ACCOUNT itself)"
 else fail "without an account var the op ref is read plainly ($STATUS: $OUT)"; fi
+reset_stub; rm -f "$SANDBOX/op-count"
+cat > "$STUB_DIR/op" <<'STUB'
+#!/usr/bin/env bash
+echo x >> "$STUB_SANDBOX/op-count"
+printf 'xoxb-from-op-sentinel\n'
+STUB
+chmod +x "$STUB_DIR/op"
+printf '{"ok":true,"channel":"%s","ts":"%s"}' "$CH" "$PARENT" > "$SANDBOX/resp/chat.postMessage"
+replies "" "[$PARENT_MSG,{\"ts\":\"1763500100.000200\",\"user\":\"UHUMAN\",\"text\":\"ok\"}]"
+run env -u SLACK_LISTEN_TOKEN_AGENT SLACK_LISTEN_TOKEN_OP_REF_AGENT='op://vault/item/field' \
+  bash "$LISTEN" post --to agent --listen --interval 10 --timeout 30 'update'
+OP_N="$(wc -l < "$SANDBOX/op-count" 2>/dev/null | tr -d ' ')"
+if [[ $STATUS -eq 0 && "$OP_N" == 1 ]]; then
+  pass "post --listen reads the 1Password ref once"
+else fail "post --listen reads the 1Password ref once ($STATUS, op calls: ${OP_N:-0}: $OUT)"; fi
 rm -f "$STUB_DIR/op"
 
 # ---- --check ----------------------------------------------------------------

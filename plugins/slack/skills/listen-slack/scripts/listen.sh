@@ -137,7 +137,10 @@ REF_VAR="SLACK_LISTEN_TOKEN_OP_REF_$SUFFIX"
 ACCOUNT_VAR="SLACK_LISTEN_TOKEN_OP_ACCOUNT_$SUFFIX"
 CHANNEL_VAR="SLACK_LISTEN_CHANNEL_$SUFFIX"
 
+# Once per process: `post --listen` reaches this from both subcommands, and
+# each `op read` can mean another 1Password approval prompt or timeout.
 resolve_token() {
+	[[ -n "$TOKEN" ]] && return 0
 	if [[ -n "${!REF_VAR:-}" ]]; then
 		command -v op >/dev/null 2>&1 || die "$REF_VAR is set but the 1Password CLI (op) is not installed."
 		# With several 1Password accounts signed in, a ref only resolves against

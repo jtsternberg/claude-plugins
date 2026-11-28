@@ -207,7 +207,7 @@ The simplest home for it is the Slack app that already owns your notify webhook:
    export SLACK_LISTEN_CHANNEL_AGENT_NOTIFICATIONS=C0123456789
    ```
 
-   `--to agent-notifications` reads those (uppercased, `-` and `.` become `_`). There is no unsuffixed default. If you are signed in to more than one 1Password account, a ref resolves only against the account that holds it: set `SLACK_LISTEN_TOKEN_OP_ACCOUNT_AGENT_NOTIFICATIONS` to that account (passed as `op read --account`), or `OP_ACCOUNT`, which `op` reads itself.
+   `--to agent-notifications` reads those (uppercased, `-` and `.` become `_`). There is no unsuffixed default. If you are signed in to more than one 1Password account, a ref resolves only against the account that holds it: set `SLACK_LISTEN_TOKEN_OP_ACCOUNT_AGENT_NOTIFICATIONS` to that account (passed as `op read --account`), or `OP_ACCOUNT`, which `op` reads itself. The token is read once per command (a running listener reuses it); for unattended runs a plain `SLACK_LISTEN_TOKEN_<ROLE>` avoids 1Password approval timeouts.
 
 > **User token instead?** The script accepts an `xoxp-` user token in the same variable — add `chat:write` and `reactions:write` under **User Token Scopes** and reinstall. Posts and reactions then appear as *you*, and the bot-vs-human distinction rests on the script's journal of what it posted. Don't widen the `read-slack` token for this: that token's promise is read-only.
 
