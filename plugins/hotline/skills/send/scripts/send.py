@@ -302,9 +302,11 @@ def main():
         proc = subprocess.run([codex,'queue','--thread',target,'--message',message], env={**os.environ, 'CODEX_HOME':str(home)}, capture_output=True, text=True)
         if proc.returncode: raise Refusal(f'codex queue failed: {proc.stderr.strip()}')
         status, evidence = verify(paths, offsets, nonce, args.timeout)
-    # Only receiver transcript evidence moves the cursor: a held, unconfirmed or
-    # merely accepted (T3 `sent`) message carries the same notes again next time.
-    if ysk and ysk[1] is not None and status == 'delivered':
+    # Receiver transcript evidence, or T3's acceptance (T3 never reports more), moves
+    # the cursor: re-carrying a note on every send to a T3 caller bloats each message,
+    # and the full note stays in the sender-side file either way. A held or
+    # unconfirmed message carries the same notes again next time.
+    if ysk and ysk[1] is not None and status in ('delivered', 'sent'):
         try: ysk_advance(args.sender_id, ysk[1])
         except Exception: pass
     print(json.dumps({'status':status, 'route':route, 'target':target, 'evidence':evidence}))

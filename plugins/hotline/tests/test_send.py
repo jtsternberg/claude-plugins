@@ -293,6 +293,19 @@ class SenderNotesTests(unittest.TestCase):
         self.assertEqual(self.cursor.read_text(), '5000\n')
         self.assertEqual(len(self.notes.read_text().splitlines()), 1)
 
+    def test_t3_sent_advances_cursor(self):
+        self.offer(5000); self.set_cursor(1000)
+        bindir = self.home / 'bin'; bindir.mkdir()
+        cli = bindir / 't3'; cli.write_text('#!/bin/sh\ncat > "$HOME/message"\necho Sent.\n'); cli.chmod(0o755)
+        argv = ['send', 'thread_abc', 'hello', '--sender-id', self.SID]
+        with patch.object(send, 'resolve', return_value=('t3', 'abc', None)), \
+             patch.dict(os.environ, {'PATH': str(bindir) + ':' + os.environ['PATH'], 'HOME': str(self.home)}), \
+             patch('sys.argv', argv), patch('builtins.print') as output:
+            send.main()
+        self.assertEqual(json.loads(output.call_args.args[0])['status'], 'sent')
+        self.assertIn('Heads up: the migration order check will fail', (self.home / 'message').read_text())
+        self.assertEqual(self.cursor.read_text(), '5000\n')
+
     def test_reader_failure_sends_unchanged(self):
         self.offer(5000); self.set_cursor(1000)
         for body in ('exit 1', 'echo not-json', 'echo \'{"notes":"x"}\'', 'sleep 3'):
