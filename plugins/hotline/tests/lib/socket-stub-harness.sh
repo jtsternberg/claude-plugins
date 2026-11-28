@@ -75,11 +75,15 @@ socket_stub_start() {
   [[ -n "$echo_file" ]] && args+=(--echo-file "$echo_file")
   [[ -n "$reject"    ]] && args+=(--reject-surface "$reject")
   "$REAL_PYTHON3" "$SOCKET_STUB_LIB" "${args[@]}" > "$dir/stub.out" 2>"$dir/stub.err" &
-  SOCKET_STUB_PIDS+=($!)
+  local pid=$!
+  SOCKET_STUB_PIDS+=("$pid")
   # Block on the stub's own readiness line. A fixed sleep here is the classic
   # source of a suite that passes on a fast machine and flakes on a loaded one.
+  # A stub that already exited (a refused bind) will never print it, so stop
+  # waiting the moment it is gone rather than sitting out the whole 3s cap.
   for i in $(seq 1 60); do
     grep -q READY "$dir/stub.out" 2>/dev/null && break
+    kill -0 "$pid" 2>/dev/null || break
     sleep 0.05
   done
   : > "$dir/requests.log"

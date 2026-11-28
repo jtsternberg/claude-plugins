@@ -775,8 +775,14 @@ confirm_case 6 notarget screen_idle_empty
 # delivery that never happened, and the caller then blocks on wait-for-response
 # until it times out. A marker only counts if it was absent from the pre-paste
 # baseline.
+# The case dir is numbered, not named after the marker: under macOS's long $TMPDIR
+# the two longest names put the stub socket over the 104-byte AF_UNIX cap, the stub
+# never bound, and those two cases passed on a refused socket instead of the
+# freshness gate — after a 3s wait for a READY line that could not come.
+stale_n=0
 for stale in screen_pasted_placeholder screen_queued screen_scrolled screen_scrolled_box_visible; do
-  confirm_case "stale-${stale#screen_}" notarget "$stale" "$stale"
+  stale_n=$((stale_n + 1))
+  confirm_case "stale$stale_n" notarget "$stale" "$stale"
   [[ "$CONFIRM_OUT" == *'"delivered":false'* ]] \
     && pass "a $stale marker already on screen before the paste does NOT confirm it" \
     || fail "a $stale marker already on screen before the paste does NOT confirm it" "out: $CONFIRM_OUT"
