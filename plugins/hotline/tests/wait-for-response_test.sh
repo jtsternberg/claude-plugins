@@ -334,7 +334,7 @@ CT2=$(setup_transcript_call \
 H2=${CT2%%|*}; rest2=${CT2#*|}; CD2=${rest2%%|*}; SD2=${rest2#*|}
 START=$SECONDS
 set +e
-ERR2=$(HOME="$H2" PATH="$SD2:$PATH" bash "$DIAL_SCRIPTS/wait-for-response.sh" "$CD2" --timeout 60 --submit-deadline 4 2>&1 >/dev/null)
+ERR2=$(HOME="$H2" PATH="$SD2:$PATH" bash "$DIAL_SCRIPTS/wait-for-response.sh" "$CD2" --timeout 8 --submit-deadline 4 2>&1 >/dev/null)
 RC2=$?
 set -e
 EL2=$((SECONDS - START))
@@ -460,7 +460,7 @@ rm -rf "$(dirname "$T_DONE_THEN")"
 
 # End to end: wait-for-response.sh must report the reassignment as exit 3 with its
 # informative error, never as a bare timeout. The default grace (180s) outlasts this
-# 90s budget on purpose — that is the "budget expired while the grace window was
+# 10s budget on purpose — that is the "budget expired while the grace window was
 # still open" branch, and it has to leave through the preempt path too
 # (claude-plugins-mrpi).
 CT3=$(setup_transcript_call \
@@ -470,7 +470,7 @@ CT3=$(setup_transcript_call \
 H3=${CT3%%|*}; rest3=${CT3#*|}; CD3=${rest3%%|*}; SD3=${rest3#*|}
 START3=$SECONDS
 set +e
-ERR3=$(HOME="$H3" PATH="$SD3:$PATH" bash "$DIAL_SCRIPTS/wait-for-response.sh" "$CD3" --timeout 90 --submit-deadline 6 2>&1 >/dev/null)
+ERR3=$(HOME="$H3" PATH="$SD3:$PATH" bash "$DIAL_SCRIPTS/wait-for-response.sh" "$CD3" --timeout 10 --submit-deadline 6 2>&1 >/dev/null)
 RC3=$?
 set -e
 EL3=$((SECONDS - START3))
@@ -670,11 +670,15 @@ setup_discrim_call_broken_screen() {  # $1=transcript body
 NO_EVENT_BODY='{"type":"user","isSidechain":false,"sessionId":"sess-tcm","message":{"content":"unrelated chatter"}}'
 
 # CASE 1 — nonce visible in the input box, no user event: a real non-submit.
-# The script has evidence, so it may fast-fail AND name the cause.
+# The script has evidence, so it may fast-fail AND name the cause. The box is the
+# real `❯` + U+00A0 one input_box_content reads: the old `│ > ` frame is not a box
+# it recognizes, so that fixture fell through to the patient path and passed on the
+# full-budget timeout's own mention of "input box".
+GLYPH=$'\xe2\x9d\xaf'; NBSP=$'\xc2\xa0'
 D1=$(setup_discrim_call "$NO_EVENT_BODY" \
-"╭──────────────────────────────────────╮
-│ > [CALL_ID: $TNONCE] do the thing    │
-╰──────────────────────────────────────╯
+"────────────────────────────────────────
+${GLYPH}${NBSP}[CALL_ID: $TNONCE] do the thing
+────────────────────────────────────────
   ? for shortcuts" true)
 H4=${D1%%|*}; r4=${D1#*|}; CD4=${r4%%|*}; SD4=${r4#*|}
 START4=$SECONDS
@@ -683,7 +687,7 @@ ERR4=$(HOME="$H4" PATH="$SD4:$PATH" bash "$DIAL_SCRIPTS/wait-for-response.sh" "$
 RC4=$?
 set -e
 EL4=$((SECONDS - START4))
-if [[ $RC4 -ne 0 && $EL4 -lt 30 ]] && printf '%s' "$ERR4" | grep -qi "input box"; then
+if [[ $RC4 -ne 0 ]] && printf '%s' "$ERR4" | grep -q "still sitting UNSUBMITTED in the callee's input box"; then
   pass "unsubmitted text visible in the box → fast-fail naming the real cause (${EL4}s)"
 else
   fail "unsubmitted text visible in the box → fast-fail naming the real cause" \
@@ -697,8 +701,7 @@ rm -rf "$H4" "$CD4" "$SD4"
 # for the nonce answers "not visible" here and the waiter then sits out its entire
 # budget on a message that is never going to submit (claude-plugins-y4rl). The
 # placeholder in the LIVE INPUT BOX is the same evidence and must fast-fail the same
-# way. Real `❯` + U+00A0 box, because that is what input_box_content reads.
-GLYPH=$'\xe2\x9d\xaf'; NBSP=$'\xc2\xa0'
+# way. Same real `❯` + U+00A0 box as CASE 1.
 D1B=$(setup_discrim_call "$NO_EVENT_BODY" \
 "$GLYPH do the thing
 ────────────────────────────────────────
@@ -1256,7 +1259,9 @@ rm -rf "$TG"
 # Every other case in this file runs with HOTLINE_POLL_SLEEP collapsed, so nothing
 # else here would notice if the DEFAULT were broken — and a 0 default would turn the
 # production poller into a spin-loop hammering jq and cmux. This is the one case
-# that runs the shipped cadence: a 4s budget is 2 ticks and must cost ~4s.
+# that runs the shipped cadence: a 2s budget is 1 tick and must cost ~2s. $SECONDS
+# differences floor, so a real 2s sleep reads >= 2 and the collapsed ~0.2s tick
+# reads <= 1.
 echo ""
 echo "Shipped poll cadence (override unset):"
 
@@ -1267,16 +1272,16 @@ HC=${DC%%|*}; rC=${DC#*|}; CDC=${rC%%|*}; SDC=${rC#*|}
 STARTC=$SECONDS
 set +e
 env -u HOTLINE_POLL_SLEEP HOME="$HC" PATH="$SDC:$PATH" \
-  bash "$DIAL_SCRIPTS/wait-for-response.sh" "$CDC" --timeout 4 --submit-deadline 99 \
+  bash "$DIAL_SCRIPTS/wait-for-response.sh" "$CDC" --timeout 2 --submit-deadline 99 \
   >/dev/null 2>&1
 RCC=$?
 set -e
 ELC=$((SECONDS - STARTC))
-if [[ $RCC -eq 1 && $ELC -ge 3 ]]; then
-  pass "unset override → poller sleeps the shipped 2s per tick (${ELC}s for a 4s budget)"
+if [[ $RCC -eq 1 && $ELC -ge 2 ]]; then
+  pass "unset override → poller sleeps the shipped 2s per tick (${ELC}s for a 2s budget)"
 else
   fail "unset override → poller sleeps the shipped 2s per tick" \
-    "rc=$RCC elapsed=${ELC}s; a 4s budget should cost ~4s of wall-clock"
+    "rc=$RCC elapsed=${ELC}s; a 2s budget should cost ~2s of wall-clock"
 fi
 rm -rf "$HC" "$CDC" "$SDC"
 
@@ -1882,14 +1887,18 @@ rm -rf "$SH" "$SCD" "$SSD"
 for sup_end in "WORK_COMPLETE:0" "AWAITING_REVIEW:4" "BLOCKED:7"; do
   sup_status=${sup_end%%:*}; sup_rc=${sup_end#*:}
   SC=$(setup_sup_call "$SUP_QUEUED" true)
-  SH=${SC%%|*}; r=${SC#*|}; SCD=${r%%|*}; r=${r#*|}; SSD=${r%%|*}
+  SH=${SC%%|*}; r=${SC#*|}; SCD=${r%%|*}; r=${r#*|}; SSD=${r%%|*}; SLOG=${r#*|}
   STP=$(transcript_path_in "$SH")
   set +e
   HOME="$SH" PATH="$SSD:$PATH" HOTLINE_POLL_SLEEP=0.1 \
     bash "$DIAL_SCRIPTS/wait-for-response.sh" "$SCD" --timeout 600 --submit-deadline 99 \
     >"$SCD/t-out" 2>"$SCD/t-err" &
   swp=$!
-  sleep 1
+  # Append only once the waiter is polling: its first cmux call (the event-stream
+  # probe, made once the queued follow-up reads as submitted) comes from inside the
+  # poll loop. Bounded, so a waiter that never gets there fails the case below
+  # instead of hanging it.
+  for _ in $(seq 1 100); do [[ -s "$SLOG" ]] && break; sleep 0.05; done
   printf '%s\n' '{"type":"assistant","isSidechain":false,"sessionId":"sess-tcm","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"STATUS: WORK_IN_PROGRESS call_id='"$TNONCE"'\nold order answered\nSTATUS: '"$sup_status"' call_id='"$TNONCE"'"}]}}' >> "$STP"
   wait "$swp"; SRC=$?
   set -e
