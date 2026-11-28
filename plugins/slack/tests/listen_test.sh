@@ -1,0 +1,385 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Tests for listen-slack's listen.sh — config resolution, post, the listen loop
+# (baseline, human-reply filter, :ear: / :eyes: reactions), one-listener-per-
+# role takeover, signal cleanup, and error mapping.
+#
+# No test reaches Slack: `curl` is stubbed via PATH. The stub logs each call
+# (method + form params) and answers from canned files keyed by method and ts,
+# so the exact sequence of API calls can be asserted. Every SLACK_LISTEN_* var
+# is scrubbed so a real token in the developer's shell is never used, and HOME
+# and the state dir point into the sandbox.
+#
+# Usage: bash plugins/slack/tests/listen_test.sh
+# =============================================================================
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LISTEN="$SCRIPT_DIR/../skills/listen-slack/scripts/listen.sh"
+
+PASS=0
+FAIL=0
+FAILED_CASES=()
+pass() { PASS=$((PASS + 1)); echo "  ✓ $1"; }
+fail() { FAIL=$((FAIL + 1)); FAILED_CASES+=("$1"); echo "  ✗ $1"; }
+
+if ! command -v jq >/dev/null 2>&1; then
+  echo "SKIP: jq not available"
+  exit 0
+fi
+
+SANDBOX=$(mktemp -d)
+BG_PIDS=()
+cleanup_all() {
+  local p
+  for p in ${BG_PIDS[@]+"${BG_PIDS[@]}"}; do kill -KILL "$p" 2>/dev/null; done
+  rm -rf "$SANDBOX"
+}
+trap cleanup_all EXIT
+
+while IFS='=' read -r var _; do
+  [[ -n "$var" ]] && unset "$var"
+done < <(env | grep -E '^SLACK_LISTEN' || true)
+export HOME="$SANDBOX/home"; mkdir -p "$HOME"
+unset XDG_STATE_HOME
+
+# Not shaped like a real token beyond the prefix the script checks.
+FAKE_TOKEN="xoxb-EXAMPLE-token-sentinel"
+CH="C0TESTCHAN1"
+PARENT="1763500000.000100"
+
+# ---- curl stub --------------------------------------------------------------
+STUB_DIR="$SANDBOX/bin"; mkdir -p "$STUB_DIR"
+cat > "$STUB_DIR/curl" <<'STUB'
+#!/usr/bin/env bash
+S="$STUB_SANDBOX"
+config="$(cat)"
+printf '%s\n' "$*" >> "$S/curl-argv"
+printf '%s\n---\n' "$config" >> "$S/curl-configs"
+field() { printf '%s' "$config" | sed -n "s/^$1 = \"\(.*\)\"\$/\1/p" | head -n 1; }
+url="$(field url)"; method="${url##*/}"
+out="$(field output)"; hdr="$(field dump-header)"
+params="$(printf '%s' "$config" | sed -n 's/^data-urlencode = "\(.*\)"$/\1/p' | tr '\n' ' ')"
+json="$(field data-binary)"; json="${json#@}"
+[[ -n "$json" ]] && cp "$json" "$S/last-$method.json"
+printf '%s %s\n' "$method" "$params" >> "$S/calls"
+ts="$(printf '%s' "$config" | sed -nE 's/^data-urlencode = "(ts|timestamp)=(.*)"$/\2/p' | head -n 1)"
+cnt_file="$S/count.$method@$ts"; n=$(( $(cat "$cnt_file" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$cnt_file"
+R="$S/resp"; body=""
+for c in "$R/$method@$ts.$n" "$R/$method@$ts" "$R/$method.$n" "$R/$method"; do
+  [[ -f "$c" ]] && { body="$c"; break; }
+done
+code=200
+[[ -f "$body.code" ]] && code="$(cat "$body.code")"
+if [[ -f "$body.fail" ]]; then exit 7; fi
+[[ -n "$out" ]] && { if [[ -n "$body" ]]; then cp "$body" "$out"; else printf '{"ok":true}' > "$out"; fi; }
+if [[ -n "$hdr" ]]; then
+  if [[ -f "$body.headers" ]]; then cp "$body.headers" "$hdr"; else printf 'HTTP/2 %s\r\n' "$code" > "$hdr"; fi
+fi
+printf '%s' "$code"
+STUB
+chmod +x "$STUB_DIR/curl"
+export STUB_SANDBOX="$SANDBOX"
+export PATH="$STUB_DIR:$PATH"
+
+reset_stub() {
+  rm -rf "$SANDBOX/a.out" "$SANDBOX/resp" "$SANDBOX/calls" "$SANDBOX/count."* "$SANDBOX/curl-argv" "$SANDBOX/curl-configs" "$SANDBOX/last-"*
+  mkdir -p "$SANDBOX/resp"
+  rm -rf "$SANDBOX/state"; mkdir -p "$SANDBOX/state"
+  printf '{"ok":true,"user_id":"UBOTSELF","bot_id":"BSELF","url":"https://example.slack.com/","team":"Test"}' > "$SANDBOX/resp/auth.test"
+  printf 'HTTP/2 200\r\nx-oauth-scopes: chat:write,reactions:write,channels:history,groups:history\r\n' > "$SANDBOX/resp/auth.test.headers"
+}
+replies() { # file-suffix json-messages-array
+  printf '{"ok":true,"messages":%s,"has_more":false}' "$2" > "$SANDBOX/resp/conversations.replies$1"
+}
+PARENT_MSG="{\"ts\":\"$PARENT\",\"bot_id\":\"BSELF\",\"user\":\"UBOTSELF\",\"text\":\"status\"}"
+
+export SLACK_LISTEN_STATE_DIR="$SANDBOX/state"
+export SLACK_LISTEN_TOKEN_AGENT="$FAKE_TOKEN"
+export SLACK_LISTEN_CHANNEL_AGENT="$CH"
+
+run() { OUT="$("$@" 2>&1)"; STATUS=$?; }
+calls() { cat "$SANDBOX/calls" 2>/dev/null; }
+
+# ---- configuration ----------------------------------------------------------
+reset_stub
+run bash "$LISTEN" post 'hi'
+if [[ $STATUS -ne 0 ]] && grep -q -- "--to" <<<"$OUT"; then pass "--to is required"; else fail "--to is required ($STATUS: $OUT)"; fi
+
+run env -u SLACK_LISTEN_TOKEN_AGENT bash "$LISTEN" post --to agent 'hi'
+if [[ $STATUS -ne 0 ]] && grep -q "SLACK_LISTEN_TOKEN_AGENT" <<<"$OUT" && [[ ! -s "$SANDBOX/calls" ]]; then
+  pass "a missing role token is fatal, names the variable, and makes no request"
+else fail "a missing role token is fatal, names the variable, and makes no request ($STATUS: $OUT)"; fi
+
+run env SLACK_LISTEN_TOKEN_OTHER="$FAKE_TOKEN" bash "$LISTEN" post --to other 'hi'
+if [[ $STATUS -ne 0 ]] && grep -q "SLACK_LISTEN_CHANNEL_OTHER" <<<"$OUT"; then
+  pass "a role with no channel is refused, not defaulted"
+else fail "a role with no channel is refused, not defaulted ($STATUS: $OUT)"; fi
+
+run env SLACK_LISTEN_TOKEN_AGENT='xoxb-x"\nurl = "https://evil' bash "$LISTEN" post --to agent 'hi'
+if [[ $STATUS -ne 0 ]] && [[ ! -s "$SANDBOX/calls" ]]; then
+  pass "a token outside Slack's alphabet never reaches the curl config"
+else fail "a token outside Slack's alphabet never reaches the curl config ($STATUS: $OUT)"; fi
+
+# ---- --check ----------------------------------------------------------------
+reset_stub
+run bash "$LISTEN" --check --to agent
+if [[ $STATUS -eq 0 ]] && grep -q "bot token" <<<"$OUT" && grep -q "$CH readable" <<<"$OUT" && ! grep -q "sentinel" <<<"$OUT"; then
+  pass "--check passes with every required scope and never prints the token"
+else fail "--check passes with every required scope and never prints the token ($STATUS: $OUT)"; fi
+
+printf 'HTTP/2 200\r\nX-OAuth-Scopes: chat:write,channels:history\r\n' > "$SANDBOX/resp/auth.test.headers"
+run bash "$LISTEN" --check --to agent
+if [[ $STATUS -ne 0 ]] && grep -q "MISSING: reactions:write" <<<"$OUT" && grep -q "Reinstall" <<<"$OUT"; then
+  pass "--check names a missing scope from x-oauth-scopes and says to reinstall"
+else fail "--check names a missing scope from x-oauth-scopes and says to reinstall ($STATUS: $OUT)"; fi
+
+reset_stub
+printf '{"ok":false,"error":"not_in_channel"}' > "$SANDBOX/resp/conversations.history"
+run bash "$LISTEN" --check --to agent
+if [[ $STATUS -ne 0 ]] && grep -q "/invite" <<<"$OUT"; then
+  pass "--check reports an unreadable channel with the invite fix"
+else fail "--check reports an unreadable channel with the invite fix ($STATUS: $OUT)"; fi
+
+# ---- post -------------------------------------------------------------------
+reset_stub
+run bash "$LISTEN" post --to agent --dry-run 'plain text'
+if [[ $STATUS -eq 0 ]] && grep -q '"channel": "C0TESTCHAN1"' <<<"$OUT" && [[ ! -s "$SANDBOX/calls" ]]; then
+  pass "post --dry-run shows the payload and makes no request"
+else fail "post --dry-run shows the payload and makes no request ($STATUS: $OUT)"; fi
+
+reset_stub
+printf '{"ok":true,"channel":"%s","ts":"%s"}' "$CH" "$PARENT" > "$SANDBOX/resp/chat.postMessage"
+SENTINEL="body-sentinel-$$"
+run bash "$LISTEN" post --to agent --text "$SENTINEL"
+if [[ $STATUS -eq 0 ]] && grep -qx "ts=$PARENT" <<<"$OUT" \
+   && grep -qx "permalink=https://example.slack.com/archives/$CH/p1763500000000100" <<<"$OUT"; then
+  pass "post prints the ts and a permalink"
+else fail "post prints the ts and a permalink ($STATUS: $OUT)"; fi
+if [[ "$(jq -r .text "$SANDBOX/last-chat.postMessage.json")" == "$SENTINEL" ]] \
+   && ! grep -q "$SENTINEL" "$SANDBOX/curl-argv" "$SANDBOX/curl-configs" \
+   && ! grep -q "sentinel" "$SANDBOX/curl-argv"; then
+  pass "message and token ride the stdin config and a file, never argv"
+else fail "message and token ride the stdin config and a file, never argv"; fi
+if grep -qx "$PARENT" "$SANDBOX/state/AGENT.$CH.posted"; then
+  pass "post records its own ts so the listener never counts it"
+else fail "post records its own ts so the listener never counts it"; fi
+
+reset_stub
+printf '{"ok":false,"error":"not_in_channel"}' > "$SANDBOX/resp/chat.postMessage"
+run bash "$LISTEN" post --to agent 'x'
+if [[ $STATUS -ne 0 ]] && grep -q "not_in_channel" <<<"$OUT" && grep -q "/invite" <<<"$OUT"; then
+  pass "a post into a channel the bot is not in fails with the invite fix"
+else fail "a post into a channel the bot is not in fails with the invite fix ($STATUS: $OUT)"; fi
+
+# ---- listen: dry run shows the shipped defaults -----------------------------
+reset_stub
+run bash "$LISTEN" listen --to agent "$PARENT" --dry-run
+if [[ $STATUS -eq 0 ]] && grep -q "interval: 20s" <<<"$OUT" && grep -q "timeout:  28800s" <<<"$OUT" && [[ ! -s "$SANDBOX/calls" ]]; then
+  pass "listen defaults to a 20s interval and an 8h timeout (dry run, no request)"
+else fail "listen defaults to a 20s interval and an 8h timeout ($STATUS: $OUT)"; fi
+
+# ---- listen: a reply that landed between post and listen counts --------------
+reset_stub
+replies "" "[$PARENT_MSG,{\"ts\":\"1763500100.000200\",\"user\":\"UHUMAN\",\"text\":\"ship it\"}]"
+run bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 30
+if [[ $STATUS -eq 0 ]] && grep -q "ship it" <<<"$OUT" && grep -q "1 new human reply" <<<"$OUT"; then
+  pass "a reply posted before listen started is picked up on the first read"
+else fail "a reply posted before listen started is picked up on the first read ($STATUS: $OUT)"; fi
+SEQ="$(calls | grep '^reactions' | sed -E 's/channel=[^ ]+ //; s/ +$//')"
+EXPECT="reactions.add timestamp=$PARENT name=ear
+reactions.add timestamp=1763500100.000200 name=eyes
+reactions.remove timestamp=$PARENT name=ear"
+if [[ "$SEQ" == "$EXPECT" ]]; then
+  pass "ear on the parent, eyes on the reply, then the ear comes off"
+else fail "ear on the parent, eyes on the reply, then the ear comes off (got: $SEQ)"; fi
+if [[ ! -f "$SANDBOX/state/AGENT.$CH.pid" ]]; then pass "a finished listener removes its pid file"; else fail "a finished listener removes its pid file"; fi
+
+# Re-listening without an ack must not wake on the reply it already saw.
+run bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 1
+if [[ $STATUS -eq 3 ]] && grep -q "Timed out" <<<"$OUT"; then
+  pass "a reply already marked seen does not wake the next listener"
+else fail "a reply already marked seen does not wake the next listener ($STATUS: $OUT)"; fi
+
+# ---- listen: the agent's own messages never count ----------------------------
+reset_stub
+ACK_TS="1763500300.000300"
+printf '%s\n' "$ACK_TS" > "$SANDBOX/state/AGENT.$CH.posted"
+replies "" "[$PARENT_MSG,
+  {\"ts\":\"1763500100.000200\",\"user\":\"UHUMAN\",\"text\":\"old\",\"reactions\":[{\"name\":\"eyes\",\"users\":[\"UBOTSELF\"]}]},
+  {\"ts\":\"1763500200.000250\",\"bot_id\":\"BWEBHOOK\",\"subtype\":\"bot_message\",\"text\":\"webhook ack\"},
+  {\"ts\":\"$ACK_TS\",\"user\":\"UHUMAN\",\"text\":\"ack posted with a user token\"},
+  {\"ts\":\"1763500350.000350\",\"user\":\"UBOTSELF\",\"bot_id\":\"BSELF\",\"text\":\"bot ack\"},
+  {\"ts\":\"1763500360.000360\",\"user\":\"UHUMAN\",\"subtype\":\"channel_join\",\"text\":\"joined\"}]"
+START=$(date +%s)
+run bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 2
+if [[ $STATUS -eq 3 ]] && grep -q "Timed out: no human reply" <<<"$OUT"; then
+  pass "bot posts, journaled acks, seen replies and join events never wake the listener"
+else fail "bot posts, journaled acks, seen replies and join events never wake the listener ($STATUS: $OUT)"; fi
+if [[ $(( $(date +%s) - START )) -ge 2 ]] && [[ "$(calls | grep -c '^conversations.replies')" -ge 2 ]]; then
+  pass "the timeout waits its whole budget, polling more than once"
+else fail "the timeout waits its whole budget, polling more than once"; fi
+if calls | grep -q "^reactions.remove .*timestamp=$PARENT name=ear"; then pass "timeout removes the ear"; else fail "timeout removes the ear"; fi
+
+# A human reply after the agent's latest ack wakes it; one before does not.
+reset_stub
+printf '%s\n' "$ACK_TS" > "$SANDBOX/state/AGENT.$CH.posted"
+replies "" "[$PARENT_MSG,
+  {\"ts\":\"1763500100.000200\",\"user\":\"UHUMAN\",\"text\":\"before ack\"},
+  {\"ts\":\"$ACK_TS\",\"bot_id\":\"BSELF\",\"user\":\"UBOTSELF\",\"text\":\"ack\"},
+  {\"ts\":\"1763500400.000400\",\"user\":\"UHUMAN\",\"text\":\"after ack\"}]"
+run bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 30
+if [[ $STATUS -eq 0 ]] && grep -q "after ack" <<<"$OUT" && ! grep -q "before ack" <<<"$OUT"; then
+  pass "the baseline is the agent's latest message in the thread"
+else fail "the baseline is the agent's latest message in the thread ($STATUS: $OUT)"; fi
+
+# ---- post --listen: no gap between posting and listening --------------------
+reset_stub
+NEW="1763502000.000100"
+printf '{"ok":true,"channel":"%s","ts":"%s"}' "$CH" "$NEW" > "$SANDBOX/resp/chat.postMessage"
+# The human answers before the listener's first read: the stub's thread already
+# holds a reply newer than the post.
+replies "@$NEW" "[{\"ts\":\"$NEW\",\"bot_id\":\"BSELF\",\"user\":\"UBOTSELF\",\"text\":\"update\"},{\"ts\":\"1763502001.000100\",\"user\":\"UHUMAN\",\"text\":\"fast answer\"}]"
+run bash "$LISTEN" post --to agent --listen --interval 1 --timeout 30 'update'
+if [[ $STATUS -eq 0 ]] && grep -qx "ts=$NEW" <<<"$OUT" && grep -q "fast answer" <<<"$OUT" \
+   && calls | grep -q "^reactions.add .*timestamp=$NEW name=ear" \
+   && calls | grep -q "^reactions.add .*timestamp=1763502001.000100 name=eyes"; then
+  pass "post --listen prints the ts and catches a reply that beat the listener"
+else fail "post --listen prints the ts and catches a reply that beat the listener ($STATUS: $OUT)"; fi
+
+reset_stub
+run bash "$LISTEN" post --to agent --listen --timeout bogus 'update'
+if [[ $STATUS -ne 0 ]] && ! calls | grep -q '^chat.postMessage'; then
+  pass "post --listen with a bad listen flag refuses before posting"
+else fail "post --listen with a bad listen flag refuses before posting ($STATUS: $OUT)"; fi
+
+# With a user token the agent's ack carries the human's own user id; only the
+# post journal tells them apart.
+reset_stub
+ACK2="1763502100.000100"
+printf '{"ok":true,"channel":"%s","ts":"%s"}' "$CH" "$ACK2" > "$SANDBOX/resp/chat.postMessage"
+printf '{"ok":true,"user_id":"UHUMAN","url":"https://example.slack.com/","team":"Test"}' > "$SANDBOX/resp/auth.test"
+run bash "$LISTEN" post --to agent --thread-ts "$PARENT" 'on it'
+replies "" "[{\"ts\":\"$PARENT\",\"user\":\"UHUMAN\",\"text\":\"update\"},
+  {\"ts\":\"1763502050.000100\",\"user\":\"UHUMAN\",\"text\":\"answered\",\"reactions\":[{\"name\":\"eyes\",\"users\":[\"UHUMAN\"]}]},
+  {\"ts\":\"$ACK2\",\"user\":\"UHUMAN\",\"text\":\"on it\"}]"
+run bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 1
+if [[ $STATUS -eq 3 ]]; then
+  pass "with a user token, the agent's own ack does not wake it"
+else fail "with a user token, the agent's own ack does not wake it ($STATUS: $OUT)"; fi
+
+# ---- listen: a reply arriving mid-wait ---------------------------------------
+reset_stub
+replies ".1" "[$PARENT_MSG]"
+replies ".2" "[$PARENT_MSG]"
+replies "" "[$PARENT_MSG,{\"ts\":\"1763500500.000500\",\"user\":\"UHUMAN\",\"text\":\"later reply\"}]"
+run bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 30
+if [[ $STATUS -eq 0 ]] && grep -q "later reply" <<<"$OUT"; then
+  pass "a reply that arrives while waiting ends the listen"
+else fail "a reply that arrives while waiting ends the listen ($STATUS: $OUT)"; fi
+
+# Rate limiting is waited out, not fatal.
+reset_stub
+replies ".1" "[$PARENT_MSG]"
+printf '{"ok":false,"error":"ratelimited"}' > "$SANDBOX/resp/conversations.replies.2"
+printf '429' > "$SANDBOX/resp/conversations.replies.2.code"
+printf 'HTTP/2 429\r\nRetry-After: 1\r\n' > "$SANDBOX/resp/conversations.replies.2.headers"
+replies "" "[$PARENT_MSG,{\"ts\":\"1763500500.000500\",\"user\":\"UHUMAN\",\"text\":\"after 429\"}]"
+run bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 30
+if [[ $STATUS -eq 0 ]] && grep -q "after 429" <<<"$OUT" && grep -q "Rate limited" <<<"$OUT"; then
+  pass "a 429 honours Retry-After and keeps listening"
+else fail "a 429 honours Retry-After and keeps listening ($STATUS: $OUT)"; fi
+
+# Permanent API errors stop at once with a mapped hint.
+reset_stub
+printf '{"ok":false,"error":"thread_not_found"}' > "$SANDBOX/resp/conversations.replies"
+run bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 30
+if [[ $STATUS -eq 1 ]] && grep -q "PARENT" <<<"$OUT" && ! calls | grep -q '^reactions.add'; then
+  pass "a bad ts fails before the ear goes up, with a hint"
+else fail "a bad ts fails before the ear goes up, with a hint ($STATUS: $OUT)"; fi
+
+reset_stub
+replies "" "[$PARENT_MSG]"
+printf '{"ok":false,"error":"missing_scope","needed":"reactions:write"}' > "$SANDBOX/resp/reactions.add"
+run bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 30
+if [[ $STATUS -eq 1 ]] && grep -q "missing_scope" <<<"$OUT"; then
+  pass "listen refuses to run without the ear rather than listening invisibly"
+else fail "listen refuses to run without the ear rather than listening invisibly ($STATUS: $OUT)"; fi
+
+# ---- one listener per role + channel ----------------------------------------
+# "Listening on" prints once the ear is up — the state every signal case needs.
+wait_listening() { local i=0; while ! grep -q "^Listening on" "$SANDBOX/a.out" 2>/dev/null && [[ $i -lt 100 ]]; do sleep 0.1; i=$((i+1)); done; }
+
+reset_stub
+OTHER="1763500900.000900"
+replies "@$PARENT" "[$PARENT_MSG]"
+replies "@$OTHER" "[{\"ts\":\"$OTHER\",\"bot_id\":\"BSELF\",\"text\":\"newer\"},{\"ts\":\"1763501000.000100\",\"user\":\"UHUMAN\",\"text\":\"on the newer one\"}]"
+bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 60 > "$SANDBOX/a.out" 2>&1 &
+A=$!; BG_PIDS+=("$A")
+wait_listening
+run bash "$LISTEN" listen --to agent "$OTHER" --interval 1 --timeout 30
+wait "$A"; A_STATUS=$?
+if [[ $A_STATUS -eq 4 ]] && grep -q "superseded" "$SANDBOX/a.out"; then
+  pass "a newer listen stops the older listener (exit 4, says superseded)"
+else fail "a newer listen stops the older listener ($A_STATUS: $(cat "$SANDBOX/a.out"))"; fi
+if [[ $STATUS -eq 0 ]] && grep -q "on the newer one" <<<"$OUT"; then pass "the newer listener runs normally"; else fail "the newer listener runs normally ($STATUS: $OUT)"; fi
+RM_LINE="$(calls | grep -n "^reactions.remove .*timestamp=$PARENT name=ear" | cut -d: -f1 | head -n1)"
+ADD_LINE="$(calls | grep -n "^reactions.add .*timestamp=$OTHER name=ear" | cut -d: -f1 | head -n1)"
+if [[ -n "$RM_LINE" && -n "$ADD_LINE" && "$RM_LINE" -lt "$ADD_LINE" ]]; then
+  pass "the old ear comes off before the new ear goes up"
+else fail "the old ear comes off before the new ear goes up (rm:$RM_LINE add:$ADD_LINE)"; fi
+
+# SIGTERM (what `stop` and a harness kill send) removes the ear.
+reset_stub
+replies "" "[$PARENT_MSG]"
+bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 60 > "$SANDBOX/a.out" 2>&1 &
+A=$!; BG_PIDS+=("$A")
+wait_listening
+run bash "$LISTEN" stop --to agent
+wait "$A"; A_STATUS=$?
+if [[ $A_STATUS -eq 4 ]] && grep -q "Stopped the listener" <<<"$OUT" && calls | grep -q "^reactions.remove .*timestamp=$PARENT name=ear" \
+   && [[ ! -f "$SANDBOX/state/AGENT.$CH.pid" ]]; then
+  pass "stop sends SIGTERM; the listener removes its ear and pid file"
+else fail "stop sends SIGTERM; the listener removes its ear and pid file ($A_STATUS: $OUT / $(cat "$SANDBOX/a.out"))"; fi
+
+# A terminal Ctrl-C signals the foreground process group; a plain `kill -INT`
+# to a background job is ignored, so reproduce it with job control.
+reset_stub
+replies "" "[$PARENT_MSG]"
+set -m
+bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 60 > "$SANDBOX/a.out" 2>&1 &
+A=$!
+set +m
+BG_PIDS+=("$A")
+wait_listening
+kill -INT -- "-$A" 2>/dev/null
+wait "$A"; A_STATUS=$?
+if [[ $A_STATUS -eq 4 ]] && grep -q "SIGINT" "$SANDBOX/a.out" && calls | grep -q "^reactions.remove .*timestamp=$PARENT name=ear"; then
+  pass "Ctrl-C (group SIGINT) removes the ear"
+else fail "Ctrl-C (group SIGINT) removes the ear ($A_STATUS: $(cat "$SANDBOX/a.out"))"; fi
+
+# SIGKILL skips the trap; the next listener clears the ear left behind.
+reset_stub
+printf '999999 %s\n' "$PARENT" > "$SANDBOX/state/AGENT.$CH.pid"
+replies "@$OTHER" "[{\"ts\":\"$OTHER\",\"bot_id\":\"BSELF\",\"text\":\"newer\"},{\"ts\":\"1763501000.000100\",\"user\":\"UHUMAN\",\"text\":\"hi\"}]"
+run bash "$LISTEN" listen --to agent "$OTHER" --interval 1 --timeout 30
+if [[ $STATUS -eq 0 ]] && grep -q "dead listener" <<<"$OUT" && calls | grep -q "^reactions.remove .*timestamp=$PARENT name=ear"; then
+  pass "a dead listener's stale ear is cleared by the next listen"
+else fail "a dead listener's stale ear is cleared by the next listen ($STATUS: $OUT)"; fi
+
+# A recycled pid in the pid file is never signalled.
+reset_stub
+sleep 30 & DECOY=$!; BG_PIDS+=("$DECOY")
+printf '%s %s\n' "$DECOY" "$PARENT" > "$SANDBOX/state/AGENT.$CH.pid"
+run bash "$LISTEN" stop --to agent
+if kill -0 "$DECOY" 2>/dev/null; then pass "a pid that is not a listener is never signalled"; else fail "a pid that is not a listener is never signalled"; fi
+kill "$DECOY" 2>/dev/null
+
+# ---- summary ----------------------------------------------------------------
+echo ""
+echo "$PASS passed, $FAIL failed"
+if [[ $FAIL -gt 0 ]]; then
+  printf 'Failed: %s\n' "${FAILED_CASES[@]}"
+  exit 1
+fi
+exit 0
