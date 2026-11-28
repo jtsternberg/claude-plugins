@@ -20,7 +20,8 @@
 #         Exits 3 on --timeout, 4 when stopped (signal, `stop`, or a newer
 #         listener for the same role + channel). Every exit except SIGKILL
 #         removes the :ear:; the next listen or stop for that role + channel
-#         clears an ear a killed listener left behind.
+#         clears an ear a killed listener left behind, and retries one whose
+#         removal failed until it succeeds.
 # stop    Stops the role + channel's listener and removes its :ear:.
 # --check auth.test: identity, granted scopes vs. required, channel access.
 #
@@ -192,6 +193,8 @@ state_init() {
 	PIDFILE="$STATE_DIR/$KEY.pid"
 	POSTED="$STATE_DIR/$KEY.posted"
 	SEEN_LOG="$STATE_DIR/$KEY.seen"
+	# ts of ears whose removal failed; kept until a later stop/listen succeeds.
+	STALE="$STATE_DIR/$KEY.stale"
 }
 
 TMPDIR_SELF="$(mktemp -d)"
@@ -366,11 +369,37 @@ lock_or_die() {
 }
 
 # stop_listener <reason> — stop the role+channel's listener, or clean up after
-# one that died without running its trap. Sets STOPPED to a one-line summary.
+# one that died without running its trap, then retry any ear whose removal
+# failed earlier. Sets STOPPED to a one-line summary.
 STOPPED=""
 stop_listener() {
-	local reason="$1" pid="" old_ts="" waited=0
 	STOPPED=""
+	stop_recorded_listener "$1"
+	retry_stale_ears
+}
+
+remember_stale_ear() { printf '%s\n' "$1" >> "$STALE"; }
+
+retry_stale_ears() {
+	[[ -s "$STALE" ]] || return 0
+	local ts keep="$TMPDIR_SELF/stale" cleared=""
+	: > "$keep"
+	while IFS= read -r ts; do
+		valid_ts "$ts" || continue
+		if reaction remove "$ts"; then
+			cleared="$cleared $ts"
+		else
+			printf '%s\n' "$ts" >> "$keep"
+			printf 'Warning: still could not remove the :%s: left on %s: %s — the next listen or stop retries it.\n' "$EAR" "$ts" "$REACTION_ERR" >&2
+		fi
+	done < <(sort -u "$STALE")
+	if [[ -s "$keep" ]]; then mv "$keep" "$STALE"; else rm -f "$STALE"; fi
+	[[ -n "$cleared" ]] && STOPPED="${STOPPED:+$STOPPED }Cleared the :$EAR: left on${cleared}."
+	return 0
+}
+
+stop_recorded_listener() {
+	local reason="$1" pid="" old_ts="" waited=0
 	[[ -f "$PIDFILE" ]] || return 0
 	read -r pid old_ts < "$PIDFILE" || true
 	if is_our_listener "$pid"; then
@@ -386,12 +415,13 @@ stop_listener() {
 		# still there the trap did not finish, so fall through and clean up.
 		[[ -f "$PIDFILE" ]] || return 0
 	fi
-	# Dead listener (SIGKILL, crash, reboot): its trap never ran.
+	# Dead listener (SIGKILL, crash, reboot): its trap never ran. A failed
+	# removal goes to the stale record that retry_stale_ears works through.
 	if valid_ts "${old_ts:-}"; then
 		if reaction remove "$old_ts"; then
 			STOPPED="${STOPPED:-Cleared the :ear: a dead listener left on $old_ts.}"
 		else
-			printf 'Warning: could not remove the :ear: a dead listener left on %s: %s\n' "$old_ts" "$REACTION_ERR" >&2
+			remember_stale_ear "$old_ts"
 		fi
 	fi
 	rm -f "$PIDFILE"
@@ -402,8 +432,10 @@ listener_cleanup() {
 	trap - INT TERM HUP
 	[[ -n "$SLEEP_PID" ]] && kill "$SLEEP_PID" 2>/dev/null
 	if [[ $EAR_ADDED -eq 1 ]]; then
-		reaction remove "$TARGET_TS" \
-			|| printf 'Warning: could not remove :%s: from %s: %s — remove it by hand or run stop.\n' "$EAR" "$TARGET_TS" "$REACTION_ERR" >&2
+		if ! reaction remove "$TARGET_TS"; then
+			remember_stale_ear "$TARGET_TS"
+			printf 'Warning: could not remove :%s: from %s: %s — the next listen or stop retries it.\n' "$EAR" "$TARGET_TS" "$REACTION_ERR" >&2
+		fi
 	fi
 	# Lock busy means a takeover is mid-flight: it waits for this process to
 	# exit and then clears the record itself, so skip rather than race it.
@@ -547,6 +579,7 @@ cmd_check() {
 		else
 			printf 'listener: none\n'
 		fi
+		[[ -s "$STALE" ]] && printf 'stale:    :%s: removal pending on %s (the next listen or stop retries it)\n' "$EAR" "$(sort -u "$STALE" | paste -sd' ' -)"
 	else
 		printf 'channel:  none configured (set %s or pass --channel)\n' "$CHANNEL_VAR"
 	fi

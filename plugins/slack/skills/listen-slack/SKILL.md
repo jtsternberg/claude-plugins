@@ -104,7 +104,7 @@ SKILL_DIR="${CLAUDE_SKILL_DIR}"
 bash "$SKILL_DIR/scripts/listen.sh" stop --to agent-notifications
 ```
 
-**SIGKILL cannot be trapped**, so a `kill -9`'d listener leaves its :ear: up. The next `listen` or `stop` for that role + channel removes it. If a harness's task-stop leaves the :ear: behind, it sent SIGKILL — run `stop`.
+**SIGKILL cannot be trapped**, so a `kill -9`'d listener leaves its :ear: up. The next `listen` or `stop` for that role + channel removes it. If a harness's task-stop leaves the :ear: behind, it sent SIGKILL — run `stop`. An :ear: whose removal Slack refused (network error, outage) stays on record the same way, and each later `listen` or `stop` retries it until it comes off.
 
 ## Codex
 

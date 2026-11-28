@@ -424,6 +424,27 @@ if [[ $STATUS -eq 0 ]] && grep -q "dead listener" <<<"$OUT" && calls | grep -q "
   pass "a dead listener's stale ear is cleared by the next listen"
 else fail "a dead listener's stale ear is cleared by the next listen ($STATUS: $OUT)"; fi
 
+# A failed ear removal is kept on record until a later stop or listen manages it.
+reset_stub
+replies "" "[$PARENT_MSG,{\"ts\":\"1763500100.000200\",\"user\":\"UHUMAN\",\"text\":\"hi\"}]"
+printf '{"ok":false,"error":"internal_error"}' > "$SANDBOX/resp/reactions.remove"
+run bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 30
+run bash "$LISTEN" stop --to agent
+if [[ $STATUS -eq 0 ]] && grep -q "still could not remove" <<<"$OUT"; then
+  pass "a stop whose retry also fails says so and keeps the record"
+else fail "a stop whose retry also fails says so and keeps the record ($STATUS: $OUT)"; fi
+rm -f "$SANDBOX/resp/reactions.remove"; : > "$SANDBOX/calls"
+run bash "$LISTEN" stop --to agent
+if [[ $STATUS -eq 0 ]] && grep -q "Cleared the :ear: left on $PARENT" <<<"$OUT" \
+   && calls | grep -q "^reactions.remove .*timestamp=$PARENT name=ear"; then
+  pass "an ear whose removal failed at exit is removed by a later stop"
+else fail "an ear whose removal failed at exit is removed by a later stop ($STATUS: $OUT)"; fi
+: > "$SANDBOX/calls"
+run bash "$LISTEN" stop --to agent
+if grep -q "No listener" <<<"$OUT" && ! calls | grep -q "^reactions.remove"; then
+  pass "once removed, the stale record is gone"
+else fail "once removed, the stale record is gone ($STATUS: $OUT)"; fi
+
 # A recycled pid in the pid file is never signalled.
 reset_stub
 sleep 30 & DECOY=$!; BG_PIDS+=("$DECOY")
