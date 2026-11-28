@@ -286,21 +286,21 @@ fi
 
 YOUT=$(call_status_ysk)
 if [[ "$(jq -sc '[.[] | select(.target == "/tmp/ysk-target") | .you_should_know[].line]' <<<"$YOUT")" == '["late note"]' \
-      && ! -e "$YCD/you_should_know_relayed.txt" ]]; then
+      && ! -e "$YCD/you_should_know_shown.jsonl" ]]; then
   pass "call-status does not mark a note shown: it stays until a waiter or dial relays it"
 else
-  fail "call-status does not mark a note shown (out=$YOUT relayed=$(cat "$YCD/you_should_know_relayed.txt" 2>/dev/null))"
+  fail "call-status does not mark a note shown (out=$YOUT relayed=$(cat "$YCD/you_should_know_shown.jsonl" 2>/dev/null))"
 fi
 
 # Once a waiter (or a follow-up dial) has relayed it, a poller no longer sees it.
-echo 1 > "$YCD/you_should_know_relayed.txt"
+jq -nc --argjson at "$((YNOW - 1000))" '{shownAt:$at, line:"late note"}' > "$YCD/you_should_know_shown.jsonl"
 YOUT=$(call_status_ysk)
 if [[ "$YOUT" == "$(plain_ysk)" ]]; then
   pass "a note the caller was already shown is not repeated: output byte-identical"
 else
   fail "a note the caller was already shown is not repeated (out=$YOUT)"
 fi
-rm -f "$YCD/you_should_know_relayed.txt"
+rm -f "$YCD/you_should_know_shown.jsonl"
 
 echo codex > "$YCD/agent_kind.txt"
 YOUT=$(call_status_ysk)

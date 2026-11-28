@@ -228,7 +228,7 @@ cp "$CD/response.json" "$T/response.before"
 wait_on "$h" "$CD"
 [[ $RC -eq 0 && "$OUT" == "$(jq -c . "$CD/response.json")" ]]
 check "no new note → output byte-identical to response.json" $? "rc=$RC out=$OUT"
-cmp -s "$T/response.before" "$CD/response.json" && [[ ! -e "$CD/you_should_know_relayed.txt" ]]
+cmp -s "$T/response.before" "$CD/response.json" && [[ ! -e "$CD/you_should_know_shown.jsonl" ]]
 check "no new note → response.json byte-identical on disk, nothing marked relayed" $?
 rm "$CD/you_should_know_since.txt"; store "$h" a "$(offer "$SID" $((NOW_MS + 10)))"
 wait_on "$h" "$CD"
@@ -245,10 +245,10 @@ check "the note is collected in you_should_know.jsonl; the seed is untouched" $?
   "notes=$(cat "$CD/you_should_know.jsonl" 2>/dev/null) seed=$(cat "$CD/you_should_know_since.txt")"
 # A caller's wrapper that runs the waiter and then reads only the file.
 [[ "$(cat "$CD/response.json")" == "$OUT" && "$(jq -r '.you_should_know[0].line' "$CD/response.json")" == "the migration order check will fail" \
-   && "$(jq -r '.response' "$CD/response.json")" == "the answer" && "$(cat "$CD/you_should_know_relayed.txt")" == 1 ]] \
+   && "$(jq -r '.response' "$CD/response.json")" == "the answer" && "$(jq -r .line "$CD/you_should_know_shown.jsonl" 2>/dev/null)" == "the migration order check will fail" ]] \
   && ! ls "$CD"/response.json.ysk.* >/dev/null 2>&1
-check "response.json carries the same note for a consumer that reads only the file; 1 marked relayed" $? \
-  "file=$(cat "$CD/response.json") relayed=$(cat "$CD/you_should_know_relayed.txt" 2>/dev/null)"
+check "response.json carries the same note for a consumer that reads only the file; marked shown" $? \
+  "file=$(cat "$CD/response.json") relayed=$(cat "$CD/you_should_know_shown.jsonl" 2>/dev/null)"
 wait_on "$h" "$CD"
 [[ "$(jq -c '[.you_should_know[].line]' <<<"$OUT")" == '["the migration order check will fail"]' \
    && "$(wc -l < "$CD/you_should_know.jsonl" | tr -d ' ')" == 1 ]]
@@ -279,7 +279,7 @@ check "a truncated trailing line → earlier notes still shown, the new one coll
 ls "$CD"/you_should_know.jsonl.tmp.* >/dev/null 2>&1; [[ $? -ne 0 ]]
 check "no tmp file is left behind" $?
 
-# The relayed count is an acknowledgement, so it moves only once response.json
+# Marking notes shown is an acknowledgement, so it happens only once response.json
 # really holds the notes: a rename that fails leaves them unshown.
 h=$(new_home); CD=$(mk_call "$h"); store "$h" a "$(offer "$SID" $((NOW_MS + 10)) "persist first")"
 mkdir -p "$T/failmv"
@@ -288,12 +288,12 @@ chmod +x "$T/failmv/mv"
 cp "$CD/response.json" "$T/response.before"
 OUT=$(env PATH="$T/failmv:$PATH" HOME="$h" HOTLINE_POLL_SLEEP=0.1 bash "$WAIT" "$CD" --timeout 10 2>/dev/null); RC=$?
 [[ $RC -eq 0 && "$(jq -r '.you_should_know[0].line' <<<"$OUT")" == "persist first" ]] \
-  && cmp -s "$T/response.before" "$CD/response.json" && [[ ! -e "$CD/you_should_know_relayed.txt" ]] \
+  && cmp -s "$T/response.before" "$CD/response.json" && [[ ! -e "$CD/you_should_know_shown.jsonl" ]] \
   && ! ls "$CD"/response.json.ysk.* >/dev/null 2>&1
 check "a failed response.json rewrite → stdout still has the note, nothing marked relayed, no tmp left" $? \
-  "rc=$RC out=$OUT relayed=$(cat "$CD/you_should_know_relayed.txt" 2>/dev/null) file=$(cat "$CD/response.json")"
+  "rc=$RC out=$OUT relayed=$(cat "$CD/you_should_know_shown.jsonl" 2>/dev/null) file=$(cat "$CD/response.json")"
 wait_on "$h" "$CD"
-[[ "$(jq -r '.you_should_know[0].line' "$CD/response.json")" == "persist first" && "$(cat "$CD/you_should_know_relayed.txt" 2>/dev/null)" == 1 ]]
+[[ "$(jq -r '.you_should_know[0].line' "$CD/response.json")" == "persist first" && "$(jq -r .line "$CD/you_should_know_shown.jsonl" 2>/dev/null)" == "persist first" ]]
 check "…and the next run persists it, then marks it relayed" $? "file=$(cat "$CD/response.json")"
 
 # A consumer that waits for `done` and then reads response.json (a caller's own
@@ -335,6 +335,16 @@ OUT=$(HOME="$h" HOTLINE_YSK_LOCK_TRIES=2 ysk_relay "$CD" "$SID")
 [[ "$(jq -c '[.notes[].line]' <<<"$OUT")" == '["earlier","late"]' && "$(wc -l < "$CD/you_should_know.jsonl" | tr -d ' ')" == 1 ]]
 check "a held lock → collection skipped this run, the note read is still shown after the collected ones" $? "out=$OUT"
 rmdir "$CD/you_should_know.lock"
+# That uncollected note was printed, so the caller marks it shown — by key. The
+# store then replaces it and a DIFFERENT note is collected: it was never shown, so
+# the next read must still show it (a positional count would have hidden it).
+ysk_mark_shown "$CD" "$(jq -c '.notes' <<<"$OUT")"
+store "$h" a "$(offer "$SID" $((NOW_MS + 40)) "different")"
+HOME="$h" ysk_relay "$CD" "$SID" >/dev/null
+LATE=$(HOME="$h" ysk_late "$CD" "$SID")
+[[ "$(jq -c '[.notes[].line]' <<<"$LATE")" == '["different"]' && "$(wc -l < "$CD/you_should_know.jsonl" | tr -d ' ')" == 2 ]]
+check "a printed-but-uncollected note marks only itself shown; the next collected note is still shown" $? \
+  "late=$LATE collected=$(cat "$CD/you_should_know.jsonl") shown=$(cat "$CD/you_should_know_shown.jsonl" 2>/dev/null)"
 
 h=$(new_home); CD=$(mk_call "$h"); store "$h" a "$(jq -nc --arg s "$SID" '{sessions:[{id:$s, view:{kind:"glowing"}}]}')"
 wait_on "$h" "$CD"

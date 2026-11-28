@@ -84,16 +84,16 @@ check "a late note surfaces as an additive you_should_know on the follow-up dial
 [[ "$(head -1 "$t/collected_at_paste" 2>/dev/null)" == yes ]]
 check "the note was collected before the follow-up prompt was pasted (the paste then wiped it)" $? \
   "collected_at_paste=$(cat "$t/collected_at_paste" 2>/dev/null)"
-[[ "$(cat "$prev/you_should_know_relayed.txt" 2>/dev/null)" == 1 ]]
-check "the previous exchange records the note as shown" $? "relayed=$(cat "$prev/you_should_know_relayed.txt" 2>/dev/null)"
+[[ "$(jq -r .line "$prev/you_should_know_shown.jsonl" 2>/dev/null)" == "the migration order check will fail" ]]
+check "the previous exchange records the note as shown" $? "relayed=$(cat "$prev/you_should_know_shown.jsonl" 2>/dev/null)"
 seed=$(cat "$call_dir/you_should_know_since.txt" 2>/dev/null)
 [[ "$seed" =~ ^[0-9]+$ ]] && (( seed < DIAL_START_MS ))
 check "the new exchange's seed predates the dial's read, so a note in between is not dropped" $? \
   "seed=$seed dial_start=$DIAL_START_MS"
 [[ "$(jq -r '.line' "$call_dir/you_should_know.jsonl" 2>/dev/null)" == "the migration order check will fail" \
-   && "$(cat "$call_dir/you_should_know_relayed.txt" 2>/dev/null)" == 1 ]]
+   && "$(jq -r .line "$call_dir/you_should_know_shown.jsonl" 2>/dev/null)" == "the migration order check will fail" ]]
 check "the note is also the new call's first collected note, marked shown once the dial printed it" $? \
-  "notes=$(cat "$call_dir/you_should_know.jsonl" 2>/dev/null) relayed=$(cat "$call_dir/you_should_know_relayed.txt" 2>/dev/null)"
+  "notes=$(cat "$call_dir/you_should_know.jsonl" 2>/dev/null) relayed=$(cat "$call_dir/you_should_know_shown.jsonl" 2>/dev/null)"
 
 # --- the dial dies after delivering, before it prints -------------------------
 # The delivered prompt wiped the store, and the previous exchange's notes are not
@@ -163,7 +163,7 @@ prev=$(prev_exchange "$t")
 at=$(( ($(date +%s) - 30) * 1000 )); offer "$t" "$at" "already relayed"
 jq -nc --argjson at "$at" '{tag:"Heads up", line:"already relayed", explanation:"why", shownAt:$at}' \
   > "$prev/you_should_know.jsonl"
-echo 1 > "$prev/you_should_know_relayed.txt"
+jq -nc --argjson at "$at" '{shownAt:$at, line:"already relayed"}' > "$prev/you_should_know_shown.jsonl"
 follow_up "$t" "$HOTLINE_DIR/skills/dial/scripts/dial.sh" "$prev"
 [[ "$rc" -eq 0 ]] && ! jq -e 'has("you_should_know") or has("you_should_know_broken")' <<<"$out" >/dev/null
 check "a note the previous waiter already printed is not repeated" $? "rc=$rc out=$out"
@@ -175,7 +175,7 @@ offer "$t" "$(( ($(date +%s) - 120) * 1000 ))" "shown before the previous dial"
 follow_up "$t" "$HOTLINE_DIR/skills/dial/scripts/dial.sh" "$prev"
 with_seed="$out"
 [[ "$rc" -eq 0 ]] && ! jq -e 'has("you_should_know") or has("you_should_know_broken")' <<<"$out" >/dev/null \
-  && [[ ! -e "$prev/you_should_know_relayed.txt" && ! -e "$prev/you_should_know.jsonl" ]]
+  && [[ ! -e "$prev/you_should_know_shown.jsonl" && ! -e "$prev/you_should_know.jsonl" ]]
 check "no late note → no added fields, nothing written to the previous exchange" $? "rc=$rc out=$out"
 # The same follow-up with no seeded previous exchange (no relay at all): the JSON
 # matches field-for-field once the per-call values are set aside.

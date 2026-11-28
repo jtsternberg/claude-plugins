@@ -415,7 +415,7 @@ emit_response_json() {
   fi
   jq -c . "$CALL_DIR/response.json"
   if [[ -n "$YSK_OUT" ]]; then
-    ysk_mark_relayed "$CALL_DIR" "$(jq '.notes | length' <<<"$YSK_OUT" 2>/dev/null || true)" || true
+    ysk_mark_shown "$CALL_DIR" "$(jq -c '.notes' <<<"$YSK_OUT" 2>/dev/null || true)" || true
   fi
   return 0
 }

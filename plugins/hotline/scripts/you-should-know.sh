@@ -14,7 +14,7 @@
 #   → {"notes":[{"tag","line","explanation","shownAt"}],"broken":null|"<reason>"}
 #
 # Source it for the call-dir glue: ysk_mark_seed (launchers), ysk_relay (waiter),
-# ysk_late (a follow-up dial, call-status) and ysk_mark_relayed (waiter, dial).
+# ysk_late (a follow-up dial, call-status) and ysk_mark_shown (waiter, dial).
 #
 # What the mod keeps, in <plugins dir>/store/cc-plugin-you-should-know_builtin-<hash>.json
 # (the hash changes across Claude Code releases, hence the glob):
@@ -140,32 +140,43 @@ ysk_relay() { # <call-dir> <callee-session-id>
         | if .seen[$k] then . else .seen[$k] = true | .out += [$n] end) | {notes: .out, broken: $b}'
 }
 
-# How many of a call's collected notes a caller has been shown. Collection only
-# appends (dedupe keeps the first copy), so they are a prefix of the file. Written
-# after the output is printed: a run killed in between shows them again, never
-# drops them.
-YSK_RELAYED_FILE=you_should_know_relayed.txt
+# Which notes a caller has been shown, by key (shownAt + line), one {shownAt, line}
+# per line of you_should_know_shown.jsonl. By key, not by position: a note a run
+# printed without collecting it (a held lock) is not in the collected file, so a
+# count would mark whichever note is collected next. Written after the output is
+# printed and under the collection lock, with a short try: a run killed first, or
+# one that cannot get the lock, leaves them to be shown again, never dropped.
+YSK_SHOWN_FILE=you_should_know_shown.jsonl
 
-ysk_mark_relayed() { # <call-dir> <count>
-  local cur
-  [[ -d "${1:-}" && "${2:-}" =~ ^[0-9]+$ ]] || return 0
-  [[ -f "$1/$YSK_RELAYED_FILE" ]] && { cur=$(tr -dc "0-9" < "$1/$YSK_RELAYED_FILE" 2>/dev/null) || cur=""; }
-  (( $2 > ${cur:-0} )) || return 0
-  printf '%s\n' "$2" > "$1/$YSK_RELAYED_FILE" 2>/dev/null || true
+ysk_mark_shown() { # <call-dir> <notes-json-array>
+  local d="${1:-}" f lock
+  [[ -d "$d" ]] || return 0
+  jq -e 'type == "array" and length > 0' <<<"${2:-}" >/dev/null 2>&1 || return 0
+  f="$d/$YSK_SHOWN_FILE" lock="$d/you_should_know.lock"
+  HOTLINE_YSK_LOCK_TRIES=3 _ysk_lock "$lock" || return 0
+  if { _ysk_collected "$f"; jq -c '.[] | {shownAt, line}' <<<"$2"; } \
+       | jq -sc 'unique_by([.shownAt, .line])[]' > "$f.tmp.$$" 2>/dev/null; then
+    mv -f "$f.tmp.$$" "$f" 2>/dev/null || true
+  fi
+  rm -f "$f.tmp.$$" 2>/dev/null || true
+  rmdir "$lock" 2>/dev/null || true
+  return 0
 }
 
-# A follow-up dial's read of the PREVIOUS exchange. The mod's check runs in the
+# A follow-up dial's (and call-status's) read: the mod's check runs in the
 # background, so a note can land after the callee's final STATUS, once that
 # exchange's waiter has returned; and the follow-up prompt counts toward the two
 # that wipe a note, so the dial reads before it delivers. Prints
-# {"notes":[collected but never shown],"broken":…,"collected":<n>}, or nothing
-# when there is nothing to show; hand `collected` to ysk_mark_relayed once printed.
+# {"notes":[read or collected, never shown],"broken":…}, or nothing when there is
+# nothing to show; hand `.notes` to ysk_mark_shown once printed.
 ysk_late() { # <call-dir> <callee-session-id>
   local out shown
   out=$(ysk_relay "$1" "$2") || out=""
   [[ -n "$out" ]] || return 0
-  [[ -f "$1/$YSK_RELAYED_FILE" ]] && { shown=$(tr -dc "0-9" < "$1/$YSK_RELAYED_FILE" 2>/dev/null) || shown=""; }
-  jq -c --argjson k "${shown:-0}" '{notes: .notes[$k:], broken, collected: (.notes | length)}
+  shown=$(_ysk_collected "$1/$YSK_SHOWN_FILE" | jq -sc '.') || shown=""
+  jq -c --argjson s "${shown:-[]}" '
+    (reduce $s[] as $n ({}; .["\($n.shownAt)\u0000\($n.line)"] = true)) as $m
+    | {notes: [.notes[] | select($m["\(.shownAt)\u0000\(.line)"] | not)], broken}
     | select((.notes | length) > 0 or .broken != null)' <<<"$out" 2>/dev/null || true
 }
 

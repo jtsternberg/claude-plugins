@@ -192,10 +192,12 @@ ysk_late_fields() {
 }
 ysk_late_shown() {
   [[ -n "$YSK_LATE" ]] || return 0
-  ysk_mark_relayed "$PREV_CALL_DIR" "$(jq -r '.collected' <<<"$YSK_LATE" 2>/dev/null)" 2>/dev/null || true
+  local shown
+  shown=$(jq -c '.notes' <<<"$YSK_LATE" 2>/dev/null) || return 0
+  ysk_mark_shown "$PREV_CALL_DIR" "$shown" 2>/dev/null || true
   # The same notes head the new call's collection when they were carried there.
   [[ -n "${HOTLINE_YSK_CARRY:-}" && -n "$CALL_DIR" && -s "$CALL_DIR/you_should_know.jsonl" ]] || return 0
-  ysk_mark_relayed "$CALL_DIR" "$(jq '.notes | length' <<<"$YSK_LATE" 2>/dev/null)" 2>/dev/null || true
+  ysk_mark_shown "$CALL_DIR" "$shown" 2>/dev/null || true
 }
 
 # fb_json serializes one entry per line, so an entry must never contain a
@@ -1678,7 +1680,7 @@ DELIVERY_LENGTH=""
 # previous dir's seed, and the new dir's seed is backdated to before the read
 # (2s of slack for the mod's write): a note in between is relayed twice, never
 # dropped. Notes the previous waiter already printed are left out
-# (you_should_know_relayed.txt). The unshown ones are also handed to the launcher
+# (you_should_know_shown.jsonl, by key). The unshown ones are also handed to the launcher
 # as the new call's first collected notes (HOTLINE_YSK_CARRY), written before the
 # follow-up is delivered: once delivered it may wipe the store, and this dial can
 # still die before it prints them. A contended lock gets a short try here, not the

@@ -82,7 +82,7 @@ fi
 # A Claude callee's "You should know" notes for the connection's last exchange
 # (scripts/you-should-know.sh, ysk_late): a note can land after the callee's final
 # STATUS, when nothing else is waiting on it. Only notes the caller has not been
-# shown (you_should_know_relayed.txt) are added, and this does not mark them shown:
+# shown (you_should_know_shown.jsonl) are added, and this does not mark them shown:
 # a poller sees one until a waiter or dial relays it, not every collected note on
 # every poll. The registry reader names a dir only when it holds a seed, so every
 # other record (Codex dirs aside: ysk_late skips those) costs a string split and is
