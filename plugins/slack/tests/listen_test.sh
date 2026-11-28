@@ -86,7 +86,7 @@ reset_stub() {
   rm -rf "$SANDBOX/a.out" "$SANDBOX/resp" "$SANDBOX/calls" "$SANDBOX/count."* "$SANDBOX/curl-argv" "$SANDBOX/curl-configs" "$SANDBOX/last-"*
   mkdir -p "$SANDBOX/resp"
   rm -rf "$SANDBOX/state"; mkdir -p "$SANDBOX/state"
-  printf '{"ok":true,"user_id":"UBOTSELF","bot_id":"BSELF","url":"https://example.slack.com/","team":"Test"}' > "$SANDBOX/resp/auth.test"
+  printf '{"ok":true,"user_id":"UBOTSELF","user":"testbot","bot_id":"BSELF","url":"https://example.slack.com/","team":"Test"}' > "$SANDBOX/resp/auth.test"
   printf 'HTTP/2 200\r\nx-oauth-scopes: chat:write,reactions:write,channels:history,groups:history\r\n' > "$SANDBOX/resp/auth.test.headers"
 }
 replies() { # file-suffix json-messages-array
@@ -121,6 +121,26 @@ if [[ $STATUS -ne 0 ]] && [[ ! -s "$SANDBOX/calls" ]]; then
   pass "a token outside Slack's alphabet never reaches the curl config"
 else fail "a token outside Slack's alphabet never reaches the curl config ($STATUS: $OUT)"; fi
 
+# ---- 1Password ------------------------------------------------------------
+cat > "$STUB_DIR/op" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "$STUB_SANDBOX/op-argv"
+printf 'xoxb-from-op-sentinel\n'
+STUB
+chmod +x "$STUB_DIR/op"
+reset_stub
+run env -u SLACK_LISTEN_TOKEN_AGENT SLACK_LISTEN_TOKEN_OP_REF_AGENT='op://vault/item/field' \
+  SLACK_LISTEN_TOKEN_OP_ACCOUNT_AGENT=ACCT123 bash "$LISTEN" --check --to agent
+if [[ $STATUS -eq 0 ]] && [[ "$(cat "$SANDBOX/op-argv")" == "read --account ACCT123 op://vault/item/field" ]] \
+   && grep -q 'Bearer xoxb-from-op-sentinel' "$SANDBOX/curl-configs"; then
+  pass "an op ref is read with the role's --account when one is set"
+else fail "an op ref is read with the role's --account when one is set ($STATUS: $OUT / $(cat "$SANDBOX/op-argv" 2>/dev/null))"; fi
+run env -u SLACK_LISTEN_TOKEN_AGENT SLACK_LISTEN_TOKEN_OP_REF_AGENT='op://vault/item/field' bash "$LISTEN" --check --to agent
+if [[ $STATUS -eq 0 ]] && [[ "$(cat "$SANDBOX/op-argv")" == "read op://vault/item/field" ]]; then
+  pass "without an account var the op ref is read plainly (op honours OP_ACCOUNT itself)"
+else fail "without an account var the op ref is read plainly ($STATUS: $OUT)"; fi
+rm -f "$STUB_DIR/op"
+
 # ---- --check ----------------------------------------------------------------
 reset_stub
 run bash "$LISTEN" --check --to agent
@@ -137,8 +157,8 @@ else fail "--check names a missing scope from x-oauth-scopes and says to reinsta
 reset_stub
 printf '{"ok":false,"error":"not_in_channel"}' > "$SANDBOX/resp/conversations.history"
 run bash "$LISTEN" --check --to agent
-if [[ $STATUS -ne 0 ]] && grep -q "/invite" <<<"$OUT"; then
-  pass "--check reports an unreadable channel with the invite fix"
+if [[ $STATUS -ne 0 ]] && grep -q "/invite @testbot" <<<"$OUT"; then
+  pass "--check reports an unreadable channel with the invite fix, naming the bot"
 else fail "--check reports an unreadable channel with the invite fix ($STATUS: $OUT)"; fi
 
 # ---- post -------------------------------------------------------------------
@@ -168,7 +188,7 @@ else fail "post records its own ts so the listener never counts it"; fi
 reset_stub
 printf '{"ok":false,"error":"not_in_channel"}' > "$SANDBOX/resp/chat.postMessage"
 run bash "$LISTEN" post --to agent 'x'
-if [[ $STATUS -ne 0 ]] && grep -q "not_in_channel" <<<"$OUT" && grep -q "/invite" <<<"$OUT"; then
+if [[ $STATUS -ne 0 ]] && grep -q "not_in_channel" <<<"$OUT" && grep -q "/invite @testbot" <<<"$OUT"; then
   pass "a post into a channel the bot is not in fails with the invite fix"
 else fail "a post into a channel the bot is not in fails with the invite fix ($STATUS: $OUT)"; fi
 

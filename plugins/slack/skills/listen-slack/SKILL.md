@@ -29,7 +29,7 @@ The script needs a Slack token that can post, react and read channel history, pl
 
 Every setting is named for a **role**, like `notify-slack`'s webhooks: `--to agent-notifications` reads
 
-- `SLACK_LISTEN_TOKEN_AGENT_NOTIFICATIONS=xoxb-…`, or `SLACK_LISTEN_TOKEN_OP_REF_AGENT_NOTIFICATIONS="op://…"` (1Password; resolved with `op read` at call time), and
+- `SLACK_LISTEN_TOKEN_AGENT_NOTIFICATIONS=xoxb-…`, or `SLACK_LISTEN_TOKEN_OP_REF_AGENT_NOTIFICATIONS="op://…"` (1Password; resolved with `op read` at call time — with several 1Password accounts signed in, also set `SLACK_LISTEN_TOKEN_OP_ACCOUNT_AGENT_NOTIFICATIONS` to the account that holds it, or `OP_ACCOUNT`), and
 - `SLACK_LISTEN_CHANNEL_AGENT_NOTIFICATIONS=C…` — the channel id to post in and listen on (`--channel` overrides it).
 
 `--to` is required and never falls back to another role: the role also keys the one-listener-at-a-time state below. The token reaches `curl` on stdin, never on the command line.

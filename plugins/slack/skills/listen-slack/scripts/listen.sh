@@ -33,7 +33,8 @@
 # still counts. --since <ts> overrides.
 #
 # Auth: --to <role> reads SLACK_LISTEN_TOKEN_<ROLE> (a bot xoxb- or user xoxp-
-# token) or a 1Password ref in SLACK_LISTEN_TOKEN_OP_REF_<ROLE> via `op read`,
+# token) or a 1Password ref in SLACK_LISTEN_TOKEN_OP_REF_<ROLE> via `op read`
+# (`--account` from SLACK_LISTEN_TOKEN_OP_ACCOUNT_<ROLE> when set),
 # and the default channel from SLACK_LISTEN_CHANNEL_<ROLE>. ROLE is the --to
 # name uppercased with - . and space mapped to _. There is no unsuffixed
 # default: the role also keys the one-listener-at-a-time state. The token is
@@ -132,13 +133,19 @@ SUFFIX="$(printf '%s' "$ROLE" | tr '[:lower:]' '[:upper:]' | tr -- '-. ' '___')"
 [[ "$SUFFIX" =~ ^[A-Z0-9_]+$ ]] || die "--to name must be alphanumeric (plus - . _): got '$ROLE'"
 TOKEN_VAR="SLACK_LISTEN_TOKEN_$SUFFIX"
 REF_VAR="SLACK_LISTEN_TOKEN_OP_REF_$SUFFIX"
+ACCOUNT_VAR="SLACK_LISTEN_TOKEN_OP_ACCOUNT_$SUFFIX"
 CHANNEL_VAR="SLACK_LISTEN_CHANNEL_$SUFFIX"
 
 resolve_token() {
 	if [[ -n "${!REF_VAR:-}" ]]; then
 		command -v op >/dev/null 2>&1 || die "$REF_VAR is set but the 1Password CLI (op) is not installed."
-		TOKEN="$(op read "${!REF_VAR}")" || die "Failed to read the token from 1Password ref: ${!REF_VAR}"
-		TOKEN_SOURCE="$REF_VAR (1Password)"
+		# With several 1Password accounts signed in, a ref only resolves against
+		# the account that holds it; op itself also honours OP_ACCOUNT.
+		local account_args=()
+		[[ -n "${!ACCOUNT_VAR:-}" ]] && account_args=(--account "${!ACCOUNT_VAR}")
+		TOKEN="$(op read ${account_args[@]+"${account_args[@]}"} "${!REF_VAR}")" \
+			|| die "Failed to read the token from 1Password ref: ${!REF_VAR}. With several 1Password accounts, set $ACCOUNT_VAR (or OP_ACCOUNT) to the account that holds it."
+		TOKEN_SOURCE="$REF_VAR (1Password${account_args[1]:+, account ${account_args[1]}})"
 	elif [[ -n "${!TOKEN_VAR:-}" ]]; then
 		TOKEN="${!TOKEN_VAR}"
 		TOKEN_SOURCE="$TOKEN_VAR"
@@ -249,9 +256,9 @@ hint_for() {
 		missing_scope)
 			printf '%s' "The token lacks the scope Slack names in 'needed'. Add it under OAuth & Permissions, click Reinstall, and store the re-issued token. Run --check to see every missing scope.";;
 		not_in_channel)
-			printf '%s' "The token's owner is not a member of $CHANNEL. For a bot token, invite the app: /invite @<app name> in that channel.";;
+			printf '%s' "The token's owner is not a member of $CHANNEL. Invite the app to the channel: /invite @${SELF_NAME:-<app name>} in it.";;
 		channel_not_found)
-			printf '%s' "$CHANNEL is not visible to this token — wrong id, or a private channel the app has not been invited to (/invite @<app name>).";;
+			printf '%s' "$CHANNEL is not visible to this token — wrong id, or a private channel the app has not been invited to (/invite @${SELF_NAME:-<app name>}).";;
 		thread_not_found|message_not_found)
 			printf '%s' "No message with that ts in $CHANNEL. Pass the PARENT message's ts (the one post printed).";;
 		is_archived|channel_is_archived)
@@ -267,8 +274,12 @@ hint_for() {
 
 die_api() { # method error
 	local hint needed
-	hint="$(hint_for "$2")"
 	needed="$(jq -r '.needed // empty' "$RESP" 2>/dev/null || true)"
+	# The invite hint names the bot; post has not called auth.test yet.
+	if [[ -z "${SELF_NAME:-}" && ( "$2" == not_in_channel || "$2" == channel_not_found ) ]]; then
+		if slack_call auth.test && [[ -z "$(api_error)" ]]; then SELF_NAME="$(jq -r '.user // ""' "$RESP")"; fi
+	fi
+	hint="$(hint_for "$2")"
 	printf 'Error: Slack API %s failed: %s%s\n' "$1" "$2" "${needed:+ (needed: $needed)}" >&2
 	[[ -n "$hint" ]] && printf '%s\n' "$hint" >&2
 	exit 1
@@ -293,6 +304,7 @@ auth_test() {
 	local err; err="$(api_error)"
 	[[ -z "$err" ]] || die_api auth.test "$err"
 	SELF_USER="$(jq -r '.user_id // ""' "$RESP")"
+	SELF_NAME="$(jq -r '.user // ""' "$RESP")"
 	SELF_BOT="$(jq -r '.bot_id // ""' "$RESP")"
 	TEAM_URL="$(jq -r '.url // ""' "$RESP")"
 	TEAM="$(jq -r '.team // ""' "$RESP")"
