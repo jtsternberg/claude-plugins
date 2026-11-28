@@ -284,12 +284,57 @@ else
   fail "a note already collected is still shown after the store moved on (out=$YOUT)"
 fi
 
+YOUT=$(call_status_ysk)
+if [[ "$(jq -sc '[.[] | select(.target == "/tmp/ysk-target") | .you_should_know[].line]' <<<"$YOUT")" == '["late note"]' \
+      && ! -e "$YCD/you_should_know_relayed.txt" ]]; then
+  pass "call-status does not mark a note shown: it stays until a waiter or dial relays it"
+else
+  fail "call-status does not mark a note shown (out=$YOUT relayed=$(cat "$YCD/you_should_know_relayed.txt" 2>/dev/null))"
+fi
+
+# Once a waiter (or a follow-up dial) has relayed it, a poller no longer sees it.
+echo 1 > "$YCD/you_should_know_relayed.txt"
+YOUT=$(call_status_ysk)
+if [[ "$YOUT" == "$(plain_ysk)" ]]; then
+  pass "a note the caller was already shown is not repeated: output byte-identical"
+else
+  fail "a note the caller was already shown is not repeated (out=$YOUT)"
+fi
+rm -f "$YCD/you_should_know_relayed.txt"
+
 echo codex > "$YCD/agent_kind.txt"
 YOUT=$(call_status_ysk)
 if [[ "$YOUT" == "$(plain_ysk)" ]]; then
   pass "a Codex callee is never read: output byte-identical"
 else
   fail "a Codex callee is never read: output byte-identical (out=$YOUT)"
+fi
+
+# ---- case: a large registry costs nothing per unseeded record ----------------
+# A real registry holds thousands of connections, almost none with a seeded call
+# dir. Counted through a PATH stub: those records must not spawn jq at all.
+
+BIG="$SANDBOX/big-sessions"; mkdir -p "$BIG"
+UNSEEDED="$SANDBOX/unseeded-call"; mkdir -p "$UNSEEDED"
+node -e '
+  const fs = require("fs"), [dir, cd] = process.argv.slice(1);
+  for (let f = 0; f < 20; f++) {
+    const connections = {};
+    for (let c = 0; c < 100; c++) connections[`/tmp/t-${f}-${c}`] = { session_id: `s-${f}-${c}`, mode: "work_order",
+      ...(c % 2 ? { last_call_dir: cd } : { last_call_dir: `/nonexistent/call-${c}` }) };
+    fs.writeFileSync(`${dir}/caller-${f}.json`, JSON.stringify({ caller_session_id: `caller-${f}`, connections }));
+  }' "$BIG" "$UNSEEDED"
+JQ_BIN="$SANDBOX/jq-count"; mkdir -p "$JQ_BIN"
+REAL_JQ=$(command -v jq)
+printf '#!/bin/sh\necho x >> "%s"\nexec "%s" "$@"\n' "$SANDBOX/jq-spawns" "$REAL_JQ" > "$JQ_BIN/jq"; chmod +x "$JQ_BIN/jq"
+: > "$SANDBOX/jq-spawns"
+BIG_OUT=$(PATH="$JQ_BIN:$PATH" HOME="$YH" HOTLINE_SESSIONS_DIR="$BIG" bash "$CALL_STATUS" 2>/dev/null); BIG_RC=$?
+SPAWNS=$(wc -l < "$SANDBOX/jq-spawns" | tr -d ' ')
+if [[ $BIG_RC -eq 0 && "$SPAWNS" == 0 && "$(wc -l <<<"$BIG_OUT" | tr -d ' ')" == 2000 \
+      && "$BIG_OUT" == "$(HOTLINE_SESSIONS_DIR="$BIG" node "$SCRIPT_DIR/../scripts/call-registry.mjs")" ]]; then
+  pass "2000 records with no seeded dir → 0 jq spawns, output byte-identical"
+else
+  fail "2000 records with no seeded dir → 0 jq spawns (rc=$BIG_RC spawns=$SPAWNS lines=$(wc -l <<<"$BIG_OUT"))"
 fi
 
 # ---- summary ----------------------------------------------------------------

@@ -50,7 +50,7 @@ One JSON object per line, so `jq` reads it without buffering the whole registry:
 | `host_handle` | Opaque handle a follow-up re-addresses: a cmux surface ref or a herdr agent name. `""` for headless and detached calls. |
 | `transport` | `cmux`, `herdr`, … or `""` on entries written before hotline 0.31.0, which means local. |
 | `remote` | SSH target when the callee runs on another box; `""` when local. |
-| `you_should_know` | Only when present: notes Claude Code's "You should know" mod showed that Claude callee since its last dial (`tag`, `line`, `explanation`, `shownAt`), collected or newly read. A note can land after the callee's final STATUS, when no waiter is left to relay it. Pass each `line` on to the user. |
+| `you_should_know` | Only when present: notes Claude Code's "You should know" mod showed that Claude callee since its last dial (`tag`, `line`, `explanation`, `shownAt`) that no waiter or dial has shown the caller yet. Reading them here does not mark them shown, so a poller keeps seeing a note until a waiter or follow-up dial relays it. A note can land after the callee's final STATUS, when no waiter is left to relay it. Pass each `line` on to the user. |
 | `you_should_know_broken` | Only when present: the relay could not read the mod's store; mention it once. |
 
 Group by `caller_session_id` to nest callees under their caller:

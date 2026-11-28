@@ -5,7 +5,8 @@
 //
 // Shared by the switchboard server and the call-status skill so the two can
 // never disagree about what an entry means. Strictly read-only: it opens
-// registry files and nothing else.
+// registry files and nothing else (the --call-dirs CLI mode also stats each
+// connection's call dir for its "You should know" seed).
 //
 // Usage as a module:
 //   import { readRegistry, defaultSessionsDir } from '<plugin>/scripts/call-registry.mjs';
@@ -108,11 +109,18 @@ const invokedDirectly = process.argv[1]
 
 if (invokedDirectly) {
   // --call-dirs (call-status.sh's own use): "<last_call_dir>\t<record JSON>" per
-  // line, so the record is passed on byte-for-byte when it has nothing to add.
+  // line, so the record is passed on byte-for-byte when it has nothing to add. The
+  // dir is given only when it holds a "You should know" seed — the only dirs the
+  // relay reads — so the shell spends nothing on the rest of a large registry.
   const withDirs = process.argv[2] === '--call-dirs';
   const dir = process.argv[withDirs ? 3 : 2] || defaultSessionsDir();
   for (const { record, callDir } of readConnections(dir)) {
     const line = JSON.stringify(record);
-    process.stdout.write(withDirs ? `${callDir.replace(/[\t\n]/g, ' ')}\t${line}\n` : `${line}\n`);
+    if (!withDirs) { process.stdout.write(`${line}\n`); continue; }
+    let seeded = '';
+    if (callDir && !/[\t\n]/.test(callDir)) {
+      try { if (fs.statSync(path.join(callDir, 'you_should_know_since.txt')).size > 0) seeded = callDir; } catch { /* no seed */ }
+    }
+    process.stdout.write(`${seeded}\t${line}\n`);
   }
 }

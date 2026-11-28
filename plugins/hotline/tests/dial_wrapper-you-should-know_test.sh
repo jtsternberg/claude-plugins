@@ -90,12 +90,78 @@ seed=$(cat "$call_dir/you_should_know_since.txt" 2>/dev/null)
 [[ "$seed" =~ ^[0-9]+$ ]] && (( seed < DIAL_START_MS ))
 check "the new exchange's seed predates the dial's read, so a note in between is not dropped" $? \
   "seed=$seed dial_start=$DIAL_START_MS"
+[[ "$(jq -r '.line' "$call_dir/you_should_know.jsonl" 2>/dev/null)" == "the migration order check will fail" \
+   && "$(cat "$call_dir/you_should_know_relayed.txt" 2>/dev/null)" == 1 ]]
+check "the note is also the new call's first collected note, marked shown once the dial printed it" $? \
+  "notes=$(cat "$call_dir/you_should_know.jsonl" 2>/dev/null) relayed=$(cat "$call_dir/you_should_know_relayed.txt" 2>/dev/null)"
+
+# --- the dial dies after delivering, before it prints -------------------------
+# The delivered prompt wiped the store, and the previous exchange's notes are not
+# where the next waiter looks. Right after the real paste, this copies the new call
+# dir as it stands on disk: the state a dial killed at that moment leaves behind.
+t=$(new_env); note_leak "$t"; make_cmux "$t/bin"
+prev=$(prev_exchange "$t")
+offer "$t" "$(( ($(date +%s) - 30) * 1000 ))" "survives a killed dial"
+dial=$(make_wiping_paste "$t" "$prev")
+real_paste="$(dirname "$dial")/cmux-paste.real.sh"
+mv "$real_paste" "$real_paste.inner"
+cat > "$real_paste" <<EOF
+#!/usr/bin/env bash
+bash "$real_paste.inner" "\$@"; rc=\$?
+for d in "$t"/hotline-call-*; do [[ -d "\$d" && ! -e "$t/killed" ]] && cp -R "\$d" "$t/killed"; done
+exit \$rc
+EOF
+follow_up "$t" "$dial" "$prev"
+[[ -d "$t/killed" ]]
+check "a snapshot of the new call dir was taken right after delivery" $? "rc=$rc out=$out"
+# The next waiter, on that call's notes and seed once its callee answered.
+mkdir -p "$t/next"
+cp "$t/killed/you_should_know.jsonl" "$t/killed/you_should_know_since.txt" "$t/next/" 2>/dev/null
+jq -nc --arg s "$SID" '{session_id:$s, response:"next answer"}' > "$t/next/response.json"; touch "$t/next/done"
+wout=$(env HOME="$t/home" HOTLINE_POLL_SLEEP=0.1 bash "$HOTLINE_DIR/skills/dial/scripts/wait-for-response.sh" "$t/next" --timeout 10 2>/dev/null)
+[[ "$(jq -c '[.you_should_know[].line]' <<<"$wout")" == '["survives a killed dial"]' ]]
+check "a dial killed after delivery → the next waiter on the new call still shows the note" $? "wout=$wout"
+
+
+# --- an error after the prelude still carries the notes -----------------------
+# A follow-up paste that cannot be confirmed is stage `deliver` (delivery shard).
+t=$(new_env); note_leak "$t"; make_cmux "$t/bin"; make_side_opener "$t/side.sh"
+prev=$(prev_exchange "$t")
+offer "$t" "$(( ($(date +%s) - 30) * 1000 ))" "rides the error"
+HOME="$t/home" bash "$HOTLINE_DIR/skills/dial/scripts/session-cache.sh" set "$t/target" \
+  --caller-session caller-ysk --session "$SID" --mode work_order --surface SURFACE-UUID-777 \
+  --call-dir "$prev" >/dev/null
+printf 'some earlier output\n\xe2\x9d\xaf\xc2\xa0\n[Pasted text +40 lines]\nClaude Code v2.1.221\n' > "$t/screen.txt"
+printf 'body line one\nsecond line\n' > "$t/msg.txt"
+out=$(PATH="$t/bin:$PATH" HOME="$t/home" CMUX_FAKE_STATE="$t" \
+  CMUX_SOCKET_PATH="$NOECHO_SOCK" SOCK_ECHO_FILE="" \
+  HOTLINE_CALLER_SESSION_ID=caller-ysk HOTLINE_PENDING_DIR="$t/pending" HOTLINE_CALL_HOME="$t" \
+  HOTLINE_OPEN_SIDE_SURFACE="$t/side.sh" \
+  bash "$HOTLINE_DIR/skills/dial/scripts/dial.sh" --target "$t/target" --mode work_order --label probe \
+    --prompt-file "$t/msg.txt" --boot-timeout 5 2>"$t/err.txt")
+rc=$?
+err_dir=$(jq -r '.call_dir // empty' <<<"$out" 2>/dev/null); [[ -n "$err_dir" ]] && note_leak "$err_dir"
+[[ "$rc" -ne 0 && "$(jq -r .status <<<"$out")" == error \
+   && "$(jq -c '[.you_should_know[].line]' <<<"$out")" == '["rides the error"]' ]]
+check "an error after the prelude carries the late note in its JSON" $? "rc=$rc out=$out"
+
+# --- a dial's hand-offs are its own -------------------------------------------
+# A callee that dials out inherits nothing: with no seeded previous exchange there
+# is no prelude, so an inherited seed or carry file must not reach the launcher.
+t=$(new_env); note_leak "$t"; make_cmux "$t/bin"
+prev=$(prev_exchange "$t"); rm "$prev/you_should_know_since.txt"
+printf '%s\n' '{"tag":"Heads up","line":"not mine","explanation":"","shownAt":7}' > "$t/foreign.jsonl"
+HOTLINE_YSK_SEED_MS=4242 HOTLINE_YSK_CARRY="$t/foreign.jsonl" follow_up "$t" "$HOTLINE_DIR/skills/dial/scripts/dial.sh" "$prev"
+seed=$(cat "$call_dir/you_should_know_since.txt" 2>/dev/null)
+[[ "$rc" -eq 0 && "$seed" =~ ^[0-9]+$ ]] && (( seed >= DIAL_START_MS )) && [[ ! -e "$call_dir/you_should_know.jsonl" ]]
+check "an inherited HOTLINE_YSK_SEED_MS / HOTLINE_YSK_CARRY is ignored" $? \
+  "rc=$rc seed=$seed start=$DIAL_START_MS notes=$(cat "$call_dir/you_should_know.jsonl" 2>/dev/null)"
 
 # --- a note the previous waiter already printed -------------------------------
 t=$(new_env); note_leak "$t"; make_cmux "$t/bin"
 prev=$(prev_exchange "$t")
-offer "$t" "$(( ($(date +%s) - 30) * 1000 ))" "already relayed"
-jq -nc --argjson at "$(( ($(date +%s) - 30) * 1000 ))" '{tag:"Heads up", line:"already relayed", explanation:"why", shownAt:$at}' \
+at=$(( ($(date +%s) - 30) * 1000 )); offer "$t" "$at" "already relayed"
+jq -nc --argjson at "$at" '{tag:"Heads up", line:"already relayed", explanation:"why", shownAt:$at}' \
   > "$prev/you_should_know.jsonl"
 echo 1 > "$prev/you_should_know_relayed.txt"
 follow_up "$t" "$HOTLINE_DIR/skills/dial/scripts/dial.sh" "$prev"

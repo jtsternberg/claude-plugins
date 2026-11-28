@@ -79,21 +79,26 @@ if ! command -v jq >/dev/null 2>&1; then
   exec node "$READER" ${ARGS[@]+"${ARGS[@]}"}
 fi
 
-# A Claude callee's "You should know" notes, collected and newly read for the
-# connection's last exchange (scripts/you-should-know.sh, ysk_relay): a note can
-# land after the callee's final STATUS, when nothing else is waiting on it. Codex,
-# remote and pre-seed call dirs yield nothing, and a record with nothing to add is
-# passed on byte-for-byte.
+# A Claude callee's "You should know" notes for the connection's last exchange
+# (scripts/you-should-know.sh, ysk_late): a note can land after the callee's final
+# STATUS, when nothing else is waiting on it. Only notes the caller has not been
+# shown (you_should_know_relayed.txt) are added, and this does not mark them shown:
+# a poller sees one until a waiter or dial relays it, not every collected note on
+# every poll. The registry reader names a dir only when it holds a seed, so every
+# other record (Codex dirs aside: ysk_late skips those) costs a string split and is
+# passed on byte-for-byte, as is any record with nothing to add.
 # shellcheck source=../../../scripts/you-should-know.sh
 source "$(dirname "$READER")/you-should-know.sh"
 node "$READER" --call-dirs ${ARGS[@]+"${ARGS[@]}"} | while IFS= read -r raw; do
-  dir=${raw%%$'\t'*} line=${raw#*$'\t'} ysk=""
-  if [[ -n "$dir" && -d "$dir" ]]; then
-    sid=$(jq -r '.callee_session_id // empty' <<<"$line" 2>/dev/null)
-    [[ -n "$sid" ]] || sid=$(tr -d '[:space:]' < "$dir/session_id.txt" 2>/dev/null)
-    ysk=$(ysk_relay "$dir" "$sid" 2>/dev/null) || ysk=""
+  dir=${raw%%$'\t'*} line=${raw#*$'\t'}
+  if [[ -z "$dir" || ! -d "$dir" ]]; then
+    printf '%s\n' "$line"
+    continue
   fi
-  if jq -e '(.notes | length) > 0 or .broken != null' <<<"$ysk" >/dev/null 2>&1 \
+  sid=$(jq -r '.callee_session_id // empty' <<<"$line" 2>/dev/null)
+  [[ -n "$sid" ]] || sid=$(tr -d '[:space:]' < "$dir/session_id.txt" 2>/dev/null)
+  ysk=$(HOTLINE_YSK_LOCK_TRIES=3 ysk_late "$dir" "$sid" 2>/dev/null) || ysk=""
+  if [[ -n "$ysk" ]] \
      && out=$(jq -c --argjson y "$ysk" '. + (if ($y.notes | length) > 0 then {you_should_know: $y.notes} else {} end)
           + (if $y.broken != null then {you_should_know_broken: $y.broken} else {} end)' <<<"$line" 2>/dev/null); then
     printf '%s\n' "$out"
