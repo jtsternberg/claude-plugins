@@ -39,6 +39,17 @@ export function defaultSessionsDir() {
  * @returns {Array<object>} Records in registry-filename order.
  */
 export function readRegistry(sessionsDir, options = {}) {
+  return readConnections(sessionsDir, options).map(({ record }) => record);
+}
+
+/**
+ * readRegistry's records, each paired with the connection's last_call_dir
+ * ('' when unrecorded). Kept out of the record so the record's shape, which the
+ * switchboard and call-status both print, never changes.
+ *
+ * @returns {Array<{record: object, callDir: string}>}
+ */
+export function readConnections(sessionsDir, options = {}) {
   const warn = options.warn || ((message) => console.error(`call-registry: ${message}`));
   let files;
   try {
@@ -71,7 +82,7 @@ export function readRegistry(sessionsDir, options = {}) {
         warn(`skipping ${f} connection ${target}: not an object`);
         continue;
       }
-      records.push({
+      records.push({ callDir: typeof conn.last_call_dir === 'string' ? conn.last_call_dir : '', record: {
         caller_session_id: callerSessionId,
         caller_path: callerPath,
         target,
@@ -86,7 +97,7 @@ export function readRegistry(sessionsDir, options = {}) {
         host_handle: conn.surface_ref || '',
         transport: conn.transport || '',
         remote: conn.remote || '',
-      });
+      } });
     }
   }
   return records;
@@ -96,8 +107,12 @@ const invokedDirectly = process.argv[1]
   && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (invokedDirectly) {
-  const dir = process.argv[2] || defaultSessionsDir();
-  for (const record of readRegistry(dir)) {
-    process.stdout.write(`${JSON.stringify(record)}\n`);
+  // --call-dirs (call-status.sh's own use): "<last_call_dir>\t<record JSON>" per
+  // line, so the record is passed on byte-for-byte when it has nothing to add.
+  const withDirs = process.argv[2] === '--call-dirs';
+  const dir = process.argv[withDirs ? 3 : 2] || defaultSessionsDir();
+  for (const { record, callDir } of readConnections(dir)) {
+    const line = JSON.stringify(record);
+    process.stdout.write(withDirs ? `${callDir.replace(/[\t\n]/g, ' ')}\t${line}\n` : `${line}\n`);
   }
 }

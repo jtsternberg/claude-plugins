@@ -178,6 +178,19 @@ PENDING_TTL="${HOTLINE_PENDING_TTL:-600}"
 # ---------------------------------------------------------------------------
 FALLBACKS=()
 CALL_DIR=""
+# The previous exchange's unshown "You should know" notes (see Step 5 prelude).
+YSK_LATE=""
+# Its additive you_should_know / you_should_know_broken fields for whichever JSON
+# this dial prints, {} when there is nothing to relay so the JSON is byte-identical.
+ysk_late_fields() {
+  [[ -n "$YSK_LATE" ]] || { printf '{}'; return; }
+  jq -c '(if (.notes | length) > 0 then {you_should_know: .notes} else {} end)
+    + (if .broken != null then {you_should_know_broken: .broken} else {} end)' <<<"$YSK_LATE" 2>/dev/null || printf '{}'
+}
+ysk_late_shown() {
+  [[ -n "$YSK_LATE" ]] || return 0
+  ysk_mark_relayed "$PREV_CALL_DIR" "$(jq -r '.collected' <<<"$YSK_LATE" 2>/dev/null)" 2>/dev/null || true
+}
 
 # fb_json serializes one entry per line, so an entry must never contain a
 # newline. cmux-reuse-surface.sh's refusal reasons can be multi-line, which
@@ -247,10 +260,12 @@ emit_error() {  # emit_error <stage> <detail> <recovery> [<extra-json-object>]
   jq -n --arg stage "$1" --arg detail "$2" --arg recovery "$3" \
         --arg call_dir "$CALL_DIR" --argjson fallbacks "$(fb_json)" \
         --argjson extra "${4:-$EMPTY_JSON_OBJECT}" \
+        --argjson ysk "$(ysk_late_fields)" \
     '{status:"error", stage:$stage, detail:$detail, recovery:$recovery,
       fallbacks:$fallbacks}
      + (if $call_dir == "" then {} else {call_dir:$call_dir} end)
-     + $extra'
+     + $extra + $ysk'
+  ysk_late_shown
   exit "${5:-1}"
 }
 
@@ -1591,6 +1606,7 @@ emit_connected() {  # emit_connected <awaiting_response:true|false>
     --argjson fallbacks "$(fb_json)" \
     --arg callee_env "$CALLEE_ENV_PATH" \
     --arg agent_kind "$AGENT_KIND" \
+    --argjson ysk "$(ysk_late_fields)" \
     '{status:"connected", caller_session_id:$caller_session, caller_kind:$caller_kind,
       workspace:$workspace, mode:$mode, transport:$transport, placement:$placement,
       first_contact:$first_contact, remote_session_id:$remote_session,
@@ -1609,7 +1625,9 @@ emit_connected() {  # emit_connected <awaiting_response:true|false>
         elif $callee_env == "not-redelivered" then {callee_env:$callee_env,
           callee_env_note:"follow-up into a live callee: its environment was fixed when it launched, so the HOTLINE_CALLEE_* env knobs were not delivered this turn"}
         else {callee_env:$callee_env} end)
-     + (if $agent_kind == "codex" then {agent:"codex"} else {} end)'
+     + (if $agent_kind == "codex" then {agent:"codex"} else {} end)
+     + $ysk'
+  ysk_late_shown
   exit 0
 }
 CALL_ID_OUT=""
@@ -1642,6 +1660,29 @@ DELIVERY_RETRIED=""
 DELIVERY_FRAMES=""
 # Present only on cmux >= 0.65.0 (see cmux-paste.sh): {sent, seen, short}.
 DELIVERY_LENGTH=""
+
+# ---------------------------------------------------------------------------
+# Step 5 prelude — the previous exchange's late "You should know" notes.
+#
+# The mod's check runs in the background, so a note can land after the callee's
+# final STATUS, when that exchange's waiter has already returned; this dial is the
+# caller's next contact. Read BEFORE anything is delivered: the follow-up prompt
+# counts toward the two that wipe a note, and a newer note replaces it. Every
+# exchange gets its own call dir and dial-time seed, so the read runs against the
+# previous dir's seed, and the new dir's seed is backdated to before the read
+# (2s of slack for the mod's write): a note in between is relayed twice, never
+# dropped. Notes the previous waiter already printed are left out
+# (you_should_know_relayed.txt).
+# ---------------------------------------------------------------------------
+if [[ -n "$PREV_CALL_DIR" && -s "$PREV_CALL_DIR/you_should_know_since.txt" ]]; then
+  # shellcheck source=../../../scripts/you-should-know.sh
+  source "$PLUGIN_SCRIPTS/you-should-know.sh"
+  export HOTLINE_YSK_SEED_MS=$(( ($(date +%s) - 2) * 1000 ))
+  YSK_SID="$PREV_SESSION_ID"
+  [[ -n "$YSK_SID" ]] || YSK_SID=$(tr -d '[:space:]' < "$PREV_CALL_DIR/session_id.txt" 2>/dev/null)
+  YSK_LATE=$(ysk_late "$PREV_CALL_DIR" "$YSK_SID" 2>/dev/null) || YSK_LATE=""
+  jq -e 'type == "object"' <<<"$YSK_LATE" >/dev/null 2>&1 || YSK_LATE=""
+fi
 
 # ---------------------------------------------------------------------------
 # Step 5a — Follow-up into the surface the session already lives in.

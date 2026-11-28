@@ -237,6 +237,61 @@ else
   fail "a non-object connection is named in a stderr warning (stderr: $(cat "$SHAPES_ERR"))"
 fi
 
+# ---- case: "You should know" notes on a Claude callee ------------------------
+# A note that landed after the callee's final STATUS, when its waiter had already
+# returned, reaches whoever asks for status next. Scratch HOME + fixture store only.
+
+YH="$SANDBOX/ysk-home"; mkdir -p "$YH/.claude/plugins/store"
+YREG="$SANDBOX/ysk-sessions"; mkdir -p "$YREG"
+YCD="$SANDBOX/ysk-call"; mkdir -p "$YCD"
+YSID="ffffffff-1111-4222-8333-444444444444"
+YNOW=$(( $(date +%s) * 1000 ))
+printf '%s\n' "$((YNOW - 60000))" > "$YCD/you_should_know_since.txt"
+touch "$YCD/done"
+jq -n --arg cd "$YCD" --arg s "$YSID" '{caller_session_id:"caller-ysk", caller:"/tmp/caller",
+  connections:{"/tmp/ysk-target":{session_id:$s, mode:"work_order", started:1, last_contact:2,
+    exchange_count:1, last_call_dir:$cd}, "/tmp/other":{session_id:"other", mode:"quick_call"}}}' > "$YREG/caller-ysk.json"
+call_status_ysk() { HOME="$YH" HOTLINE_SESSIONS_DIR="$YREG" bash "$CALL_STATUS" 2>/dev/null; }
+plain_ysk() { HOTLINE_SESSIONS_DIR="$YREG" node "$SCRIPT_DIR/../scripts/call-registry.mjs"; }
+
+YOUT=$(call_status_ysk); YRC=$?
+if [[ $YRC -eq 0 && "$YOUT" == "$(plain_ysk)" ]]; then
+  pass "no note → call-status output byte-identical to the registry reader's"
+else
+  fail "no note → call-status output byte-identical to the registry reader's (rc=$YRC out=$YOUT)"
+fi
+
+jq -nc --arg s "$YSID" --argjson at "$((YNOW - 1000))" '{looksToSkip:0, typedPastInARow:0,
+  sessions:[{id:$s, tag:"Heads up", view:{kind:"offer", line:"late note", explanation:"why", shownAt:$at}}]}' \
+  > "$YH/.claude/plugins/store/cc-plugin-you-should-know_builtin-a.json"
+YOUT=$(call_status_ysk); YRC=$?
+if [[ $YRC -eq 0 \
+      && "$(jq -sc '[.[] | select(.target == "/tmp/ysk-target") | .you_should_know[].line]' <<<"$YOUT")" == '["late note"]' \
+      && "$(jq -sc '[.[] | select(.target == "/tmp/other") | has("you_should_know")]' <<<"$YOUT")" == '[false]' \
+      && "$(jq -r '.line' "$YCD/you_should_know.jsonl" 2>/dev/null)" == "late note" ]]; then
+  pass "a late note rides that callee's record (only that one) and is collected into its call dir"
+else
+  fail "a late note rides that callee's record (rc=$YRC out=$YOUT notes=$(cat "$YCD/you_should_know.jsonl" 2>/dev/null))"
+fi
+
+# The store keeps only the latest note: once it moves on, the collected one stays.
+jq -nc --arg s "$YSID" '{sessions:[{id:$s, view:{kind:"explained"}}]}' \
+  > "$YH/.claude/plugins/store/cc-plugin-you-should-know_builtin-a.json"
+YOUT=$(call_status_ysk)
+if [[ "$(jq -sc '[.[] | select(.target == "/tmp/ysk-target") | .you_should_know[].line]' <<<"$YOUT")" == '["late note"]' ]]; then
+  pass "a note already collected is still shown after the store moved on"
+else
+  fail "a note already collected is still shown after the store moved on (out=$YOUT)"
+fi
+
+echo codex > "$YCD/agent_kind.txt"
+YOUT=$(call_status_ysk)
+if [[ "$YOUT" == "$(plain_ysk)" ]]; then
+  pass "a Codex callee is never read: output byte-identical"
+else
+  fail "a Codex callee is never read: output byte-identical (out=$YOUT)"
+fi
+
 # ---- summary ----------------------------------------------------------------
 
 echo ""

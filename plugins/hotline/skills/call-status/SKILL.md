@@ -10,7 +10,7 @@ allowed-tools: Bash
 
 # Hotline: Call Status
 
-Print the hotline call registry as JSON lines — one object per callee. Read-only: it opens `~/.agents-hotline/sessions/*.json` and touches nothing else. No transcripts, no switchboard process, no registry writes.
+Print the hotline call registry as JSON lines — one object per callee. It reads `~/.agents-hotline/sessions/*.json`, never writes the registry, and starts no switchboard process. The one exception to read-only is the "You should know" relay below: for each local Claude callee it reads the mod's store and the callee's transcript, and collects any new note into that callee's last call dir (`you_should_know.jsonl`) so a note seen once is kept.
 
 Use this instead of reading the registry files directly. It shares one reader with the switchboard server, so both interpret legacy entries and optional fields the same way.
 
@@ -50,6 +50,8 @@ One JSON object per line, so `jq` reads it without buffering the whole registry:
 | `host_handle` | Opaque handle a follow-up re-addresses: a cmux surface ref or a herdr agent name. `""` for headless and detached calls. |
 | `transport` | `cmux`, `herdr`, … or `""` on entries written before hotline 0.31.0, which means local. |
 | `remote` | SSH target when the callee runs on another box; `""` when local. |
+| `you_should_know` | Only when present: notes Claude Code's "You should know" mod showed that Claude callee since its last dial (`tag`, `line`, `explanation`, `shownAt`), collected or newly read. A note can land after the callee's final STATUS, when no waiter is left to relay it. Pass each `line` on to the user. |
+| `you_should_know_broken` | Only when present: the relay could not read the mod's store; mention it once. |
 
 Group by `caller_session_id` to nest callees under their caller:
 

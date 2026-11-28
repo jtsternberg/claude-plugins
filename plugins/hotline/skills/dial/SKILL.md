@@ -697,9 +697,15 @@ know" mod showed in the callee's unwatched terminal (`tag`, `line`,
 `you_should_know_broken` string means the relay could not read the mod's store;
 mention it once. Neither changes the exit code, and neither appears when there is
 nothing to say. Notes persist in `$CALL_DIR/you_should_know.jsonl` and every run
-prints all of them, so a re-run repeats notes you already relayed; skip those. A
-note can land after the callee's last message; re-running the wait on the same
-`CALL_DIR` picks it up without re-sending anything.
+prints all of them, so a re-run repeats notes you already relayed; skip those. The
+same two fields are written into `$CALL_DIR/response.json`, so a wrapper that reads
+the file instead of stdout sees them too. A note can land after the callee's last
+message; re-running the wait on the same `CALL_DIR` picks it up without re-sending
+anything, and so does your next dial to that callee: a follow-up dial reads the
+previous exchange before it delivers, and its connected (or error) JSON carries the
+same additive `you_should_know` / `you_should_know_broken` fields for any note that
+exchange's waiter never printed. Relay those the same way. `call-status` shows them
+per callee as well.
 
 Leave the call dir where it is when the exchange is done; cleanup is the
 wrapper's job, not yours. Every dial starts by reaping call dirs older than

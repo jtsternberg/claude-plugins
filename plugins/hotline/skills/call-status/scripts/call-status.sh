@@ -2,9 +2,12 @@
 # =============================================================================
 # Call Status: print the hotline call registry as JSON lines, one per callee.
 #
-# Read-only. It runs the shared registry reader at <plugin>/scripts/call-registry.mjs
-# — the same one the switchboard server uses — and touches nothing else: no
-# registry writes, no switchboard process or browser, no transcripts.
+# It runs the shared registry reader at <plugin>/scripts/call-registry.mjs — the
+# same one the switchboard server uses: no registry writes, no switchboard process
+# or browser. The one other thing it does is relay each local Claude callee's
+# "You should know" notes (additive `you_should_know` / `you_should_know_broken`),
+# which reads the mod's store and that callee's transcript and collects new notes
+# into its last call dir's you_should_know.jsonl, so a note seen here is kept.
 #
 # Usage:
 #   call-status.sh [--plugin-root <dir>] [sessions-dir]
@@ -72,4 +75,30 @@ if [[ ! -f "$READER" ]]; then
   exit 1
 fi
 
-exec node "$READER" ${ARGS[@]+"${ARGS[@]}"}
+if ! command -v jq >/dev/null 2>&1; then
+  exec node "$READER" ${ARGS[@]+"${ARGS[@]}"}
+fi
+
+# A Claude callee's "You should know" notes, collected and newly read for the
+# connection's last exchange (scripts/you-should-know.sh, ysk_relay): a note can
+# land after the callee's final STATUS, when nothing else is waiting on it. Codex,
+# remote and pre-seed call dirs yield nothing, and a record with nothing to add is
+# passed on byte-for-byte.
+# shellcheck source=../../../scripts/you-should-know.sh
+source "$(dirname "$READER")/you-should-know.sh"
+node "$READER" --call-dirs ${ARGS[@]+"${ARGS[@]}"} | while IFS= read -r raw; do
+  dir=${raw%%$'\t'*} line=${raw#*$'\t'} ysk=""
+  if [[ -n "$dir" && -d "$dir" ]]; then
+    sid=$(jq -r '.callee_session_id // empty' <<<"$line" 2>/dev/null)
+    [[ -n "$sid" ]] || sid=$(tr -d '[:space:]' < "$dir/session_id.txt" 2>/dev/null)
+    ysk=$(ysk_relay "$dir" "$sid" 2>/dev/null) || ysk=""
+  fi
+  if jq -e '(.notes | length) > 0 or .broken != null' <<<"$ysk" >/dev/null 2>&1 \
+     && out=$(jq -c --argjson y "$ysk" '. + (if ($y.notes | length) > 0 then {you_should_know: $y.notes} else {} end)
+          + (if $y.broken != null then {you_should_know_broken: $y.broken} else {} end)' <<<"$line" 2>/dev/null); then
+    printf '%s\n' "$out"
+  else
+    printf '%s\n' "$line"
+  fi
+done
+exit "${PIPESTATUS[0]}"
