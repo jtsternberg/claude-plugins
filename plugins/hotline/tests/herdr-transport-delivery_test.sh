@@ -993,7 +993,7 @@ mkdir -p "$(dirname "$tf")"
 out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
       HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_STATUS=idle \
       HOTLINE_POLL_SLEEP=0 HOTLINE_HERDR_WAIT_SLICE_MS=50 HOTLINE_STALL_SECONDS=0 \
-      bash "$WAIT_RESPONSE" "$cd_path" --timeout 30 2>"$t/err.txt"); rc=$?
+      bash "$WAIT_RESPONSE" "$cd_path" --timeout 8 2>"$t/err.txt"); rc=$?
 [[ $rc -eq 1 ]] && grep -q 'Timed out' "$cd_path/error.txt"
 check "an API-error row BEFORE our nonce does not stall this call" $? \
   "rc=$rc error=$(cat "$cd_path/error.txt" 2>/dev/null)"
@@ -1007,10 +1007,10 @@ transcript_with "$t/home/.claude/projects/$(encode_cwd "$t/target")/herdr-sess.j
   "$NONCE" "" "ended the turn without a STATUS"
 out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
       HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_STATUS=idle \
-      HOTLINE_POLL_SLEEP=0 HOTLINE_HERDR_WAIT_SLICE_MS=50 HOTLINE_STALL_SECONDS=20 \
+      HOTLINE_POLL_SLEEP=0 HOTLINE_HERDR_WAIT_SLICE_MS=50 HOTLINE_STALL_SECONDS=6 \
       bash "$WAIT_RESPONSE" "$cd_path" --timeout 600 2>"$t/err.txt"); rc=$?
 [[ $rc -eq 6 ]] && grep -q 'unchanged transcript' "$cd_path/error.txt" \
-  && grep -q 'HOTLINE_STALL_SECONDS=20' "$cd_path/error.txt"
+  && grep -q 'HOTLINE_STALL_SECONDS=6' "$cd_path/error.txt"
 check "idle with an unchanged transcript past HOTLINE_STALL_SECONDS → exit 6 naming the window" $? \
   "rc=$rc error=$(cat "$cd_path/error.txt" 2>/dev/null)"
 
@@ -1024,7 +1024,7 @@ transcript_with "$t/home/.claude/projects/$(encode_cwd "$t/target")/herdr-sess.j
 out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
       HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_STATUS=idle \
       HOTLINE_POLL_SLEEP=0 HOTLINE_HERDR_WAIT_SLICE_MS=50 HOTLINE_STALL_SECONDS=0 \
-      bash "$WAIT_RESPONSE" "$cd_path" --timeout 60 2>"$t/err.txt"); rc=$?
+      bash "$WAIT_RESPONSE" "$cd_path" --timeout 8 2>"$t/err.txt"); rc=$?
 [[ $rc -eq 1 ]] && grep -q 'Timed out' "$cd_path/error.txt"
 check "HOTLINE_STALL_SECONDS=0 turns the quiet window off (exit 1 timeout, as before)" $? \
   "rc=$rc error=$(cat "$cd_path/error.txt" 2>/dev/null)"
@@ -1040,8 +1040,8 @@ transcript_with "$t/home/.claude/projects/$(encode_cwd "$t/target")/herdr-sess.j
 out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
       HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_STATUS=working \
       HERDR_STUB_WAIT_STATUS=working \
-      HOTLINE_POLL_SLEEP=0 HOTLINE_HERDR_WAIT_SLICE_MS=50 HOTLINE_STALL_SECONDS=20 \
-      bash "$WAIT_RESPONSE" "$cd_path" --timeout 60 2>"$t/err.txt"); rc=$?
+      HOTLINE_POLL_SLEEP=0 HOTLINE_HERDR_WAIT_SLICE_MS=50 HOTLINE_STALL_SECONDS=6 \
+      bash "$WAIT_RESPONSE" "$cd_path" --timeout 12 2>"$t/err.txt"); rc=$?
 [[ $rc -eq 1 ]] && grep -q 'Timed out' "$cd_path/error.txt"
 check "a 'working' callee with a still transcript is not stalled (only settled states count)" $? \
   "rc=$rc error=$(cat "$cd_path/error.txt" 2>/dev/null)"
@@ -1099,8 +1099,8 @@ printf '{"type":"attachment","isSidechain":false}\n' > "$t/row.jsonl"
 out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
       HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_STATUS=idle \
       HERDR_STUB_WAIT_HOOK="cat '$t/row.jsonl' >> '$tf'" \
-      HOTLINE_POLL_SLEEP=0 HOTLINE_HERDR_WAIT_SLICE_MS=50 HOTLINE_STALL_SECONDS=20 \
-      bash "$WAIT_RESPONSE" "$cd_path" --timeout 60 2>"$t/err.txt"); rc=$?
+      HOTLINE_POLL_SLEEP=0 HOTLINE_HERDR_WAIT_SLICE_MS=50 HOTLINE_STALL_SECONDS=6 \
+      bash "$WAIT_RESPONSE" "$cd_path" --timeout 12 2>"$t/err.txt"); rc=$?
 [[ $rc -eq 1 ]] && grep -q 'Timed out' "$cd_path/error.txt"
 check "idle with a GROWING transcript is not quiet-stalled (growth resets the window)" $? \
   "rc=$rc error=$(cat "$cd_path/error.txt" 2>/dev/null)"
@@ -1117,16 +1117,16 @@ mkdir -p "${tf%.jsonl}/subagents"
 out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
       HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_STATUS=idle \
       HERDR_STUB_WAIT_HOOK="echo '{}' >> '${tf%.jsonl}/subagents/agent-a1.jsonl'" \
-      HOTLINE_POLL_SLEEP=0 HOTLINE_HERDR_WAIT_SLICE_MS=50 HOTLINE_STALL_SECONDS=20 \
-      bash "$WAIT_RESPONSE" "$cd_path" --timeout 60 2>"$t/err.txt"); rc=$?
+      HOTLINE_POLL_SLEEP=0 HOTLINE_HERDR_WAIT_SLICE_MS=50 HOTLINE_STALL_SECONDS=6 \
+      bash "$WAIT_RESPONSE" "$cd_path" --timeout 12 2>"$t/err.txt"); rc=$?
 [[ $rc -eq 1 ]] && grep -q 'Timed out' "$cd_path/error.txt"
 check "idle with growing subagent transcripts is not quiet-stalled" $? \
   "rc=$rc error=$(cat "$cd_path/error.txt" 2>/dev/null)"
 
 # A flapping callee: the gate settles `idle` on an API-error row every tick, but the
 # confirming read finds it `working`, so every settle is refuted. The settle is
-# charged to the budget: at 2s tick + 1 charged settle tick, a 30s budget is 10
-# gate waits; uncharged, it would be 15.
+# charged to the budget: at 2s tick + 1 charged settle tick, a 12s budget is 4
+# gate waits; uncharged, it would be 6.
 t=$(new_env)
 NONCE="5ta11ed0000aaa10"
 cd_path="$t/call"
@@ -1139,9 +1139,9 @@ out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
       HERDR_STUB_WAIT_STATUS=idle \
       HOTLINE_POLL_SLEEP=0 HOTLINE_HERDR_WAIT_SLICE_MS=50 HOTLINE_HERDR_STALL_SETTLE=0.1 \
       HOTLINE_STALL_SECONDS=0 \
-      bash "$WAIT_RESPONSE" "$cd_path" --timeout 30 2>"$t/err.txt"); rc=$?
+      bash "$WAIT_RESPONSE" "$cd_path" --timeout 12 2>"$t/err.txt"); rc=$?
 waits=$(grep -c '^agent wait ' "$t/herdr.log")
-[[ $rc -eq 1 && $waits -le 10 ]] && grep -q 'Timed out' "$cd_path/error.txt"
+[[ $rc -eq 1 && $waits -le 4 ]] && grep -q 'Timed out' "$cd_path/error.txt"
 check "refuted API-error settles are charged to the budget (flapping callee still times out on time)" $? \
   "rc=$rc waits=$waits error=$(cat "$cd_path/error.txt" 2>/dev/null)"
 
