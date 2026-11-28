@@ -251,14 +251,26 @@ class SenderNotesTests(unittest.TestCase):
         # The envelope exactly as send.py built it before sender notes existed.
         return f'{nonce} [agent]\nhello\n\nReply: hotline send {sender or self.SID} …\nMessage ID: {nonce}'
 
-    def test_first_send_seeds_cursor_and_relays_nothing(self):
+    def test_first_send_carries_the_unread_note(self):
+        # A note on screen before the sender's first send is still news: no cursor
+        # means nothing was ever carried.
         self.offer(5000)
-        before = int(time.time() * 1000)
         content, status, nonce = self.send()
         self.assertEqual(status, 'delivered')
+        self.assertIn('Heads up: the migration order check will fail', content)
+        self.assertEqual(self.cursor.read_text(), '5000\n')
+        self.assertEqual(len(self.notes.read_text().splitlines()), 1)
+        content, _, nonce = self.send()
         self.assertEqual(content, self.plain(nonce))
-        self.assertGreaterEqual(int(self.cursor.read_text()), before)
-        self.assertFalse(self.notes.exists())
+
+    def test_first_send_without_a_note_is_byte_identical_and_writes_nothing(self):
+        for kind in (None, 'explained'):
+            with self.subTest(kind=kind):
+                if kind: self.offer(5000, kind=kind)
+                content, status, nonce = self.send()
+                self.assertEqual((content, status), (self.plain(nonce), 'delivered'))
+                self.assertFalse(self.cursor.exists())
+                self.assertFalse(self.notes.exists())
 
     def test_no_new_note_is_byte_identical(self):
         self.offer(5000); self.set_cursor(5000)

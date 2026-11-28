@@ -199,16 +199,11 @@ def ysk_collect(sender_id):
     config, cwd = found
     base = ysk_dir()
     cursor_file, notes_file = base / f'{sender_id}.since', base / f'{sender_id}.jsonl'
-    def seed():
-        # First send from this sender: notes it was shown before now are history,
-        # not news, so start the cursor here and relay nothing this time.
-        since = ysk_cursor(cursor_file)
-        if since is None:
-            ysk_write(cursor_file, f'{int(time.time() * 1000)}\n')
-        return since
-    since = ysk_locked(base / f'{sender_id}.lock', seed)
-    if since is None:
-        return None
+    # No cursor yet means nothing was ever carried, so 0: a note still unread on the
+    # sender's screen rides its first send. The store keeps only each session's
+    # latest note, so that is at most one, and a note the session already moved
+    # past is no longer an offer. Only a carried note writes the cursor.
+    since = ysk_cursor(cursor_file) or 0
     env = {**os.environ, 'HOME': str(HOME)}
     deadline = time.monotonic() + float(os.getenv('HOTLINE_YSK_SEND_TIMEOUT') or 5)
     cmd = ['bash', str(YSK_READER), '--session', sender_id, '--since', str(since), '--config-dir', str(config)]
