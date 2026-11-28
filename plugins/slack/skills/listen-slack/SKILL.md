@@ -25,7 +25,7 @@ No :ear: means nobody is listening; a reply posted then waits until the agent li
 
 ## Setup (one time)
 
-The script needs a Slack token that can post, react and read channel history, plus `curl` and `jq`. The recommended token is a **bot token** (`xoxb-…`) on the same Slack app that owns the notify webhook. The plugin README walks through the scopes, reinstall and channel invite; it is at `${CLAUDE_PLUGIN_ROOT}/README.md` — Codex: substitute the installed plugin directory for that token.
+The script needs a Slack token that can post, react and read channel history, plus `curl`, `jq`, and `flock` or `perl` (macOS ships perl). The recommended token is a **bot token** (`xoxb-…`) on the same Slack app that owns the notify webhook. The plugin README walks through the scopes, reinstall and channel invite; it is at `${CLAUDE_PLUGIN_ROOT}/README.md` — Codex: substitute the installed plugin directory for that token.
 
 Every setting is named for a **role**, like `notify-slack`'s webhooks: `--to agent-notifications` reads
 
@@ -94,7 +94,7 @@ The agent's own messages never wake it: anything with a `bot_id` (the bot token'
 
 ## Only the latest update is watched
 
-Starting a listener for a role + channel stops the previous one first (SIGTERM; its :ear: comes off before the new one goes up). So posting a new update with `--listen` moves the listening to it — there is never more than one :ear: per role + channel.
+Starting a listener for a role + channel stops the previous one first (SIGTERM; its :ear: comes off before the new one goes up). So posting a new update with `--listen` moves the listening to it — there is never more than one :ear: per role + channel, even when two listeners start at the same moment.
 
 To stop listening without a new post:
 

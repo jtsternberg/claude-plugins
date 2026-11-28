@@ -44,7 +44,7 @@
 #
 # State: $SLACK_LISTEN_STATE_DIR, default ${XDG_STATE_HOME:-~/.local/state}/slack-listen.
 #
-# Deps: curl, jq. (op only if a *_OP_REF_* var is used.)
+# Deps: curl, jq, and flock or perl. (op only if a *_OP_REF_* var is used.)
 # =============================================================================
 set -euo pipefail
 
@@ -333,6 +333,38 @@ is_our_listener() {
 	[[ "$cmdline" == *listen.sh*listen* ]]
 }
 
+# Reading the pid file, stopping the old listener and writing the new pid are
+# one step under this lock; otherwise two simultaneous starts both find no
+# listener and both run, with only one recorded. flock(2) is released by the
+# kernel when its holder dies, so a killed listener cannot leave it stuck the
+# way a mkdir lock would. macOS has no flock(1), hence the perl fallback.
+LOCK_HELD=0
+take_lock() { # [nonblock]
+	local mode="${1:-block}"
+	exec 9>>"$STATE_DIR/$KEY.lock" || return 1
+	if command -v flock >/dev/null 2>&1; then
+		if [[ "$mode" == nonblock ]]; then flock -n 9; else flock -w 60 9; fi
+	elif command -v perl >/dev/null 2>&1; then
+		perl -MFcntl=:flock -e '
+			open(my $fh, ">>&=", 9) or exit 3;
+			if ($ARGV[0] eq "nonblock") { flock($fh, LOCK_EX | LOCK_NB) or exit 1; exit 0 }
+			$SIG{ALRM} = sub { exit 1 }; alarm 60;
+			flock($fh, LOCK_EX) or exit 1;' "$mode"
+	else
+		exec 9>&-
+		die "Needs flock or perl to serialize listeners for a role + channel; neither is installed."
+	fi || { exec 9>&-; return 1; }
+	LOCK_HELD=1
+}
+release_lock() {
+	[[ $LOCK_HELD -eq 1 ]] || return 0
+	exec 9>&-
+	LOCK_HELD=0
+}
+lock_or_die() {
+	take_lock || die "Another listen or stop for --to $ROLE in $CHANNEL held the lock for 60s; try again."
+}
+
 # stop_listener <reason> — stop the role+channel's listener, or clean up after
 # one that died without running its trap. Sets STOPPED to a one-line summary.
 STOPPED=""
@@ -373,10 +405,13 @@ listener_cleanup() {
 		reaction remove "$TARGET_TS" \
 			|| printf 'Warning: could not remove :%s: from %s: %s — remove it by hand or run stop.\n' "$EAR" "$TARGET_TS" "$REACTION_ERR" >&2
 	fi
-	if [[ $OWN_PIDFILE -eq 1 && -f "$PIDFILE" ]]; then
+	# Lock busy means a takeover is mid-flight: it waits for this process to
+	# exit and then clears the record itself, so skip rather than race it.
+	if [[ $OWN_PIDFILE -eq 1 && -f "$PIDFILE" ]] && { [[ $LOCK_HELD -eq 1 ]] || take_lock nonblock; }; then
 		local pid="" rest=""
 		read -r pid rest < "$PIDFILE" || true
 		[[ "$pid" == "$$" ]] && rm -f "$PIDFILE"
+		release_lock
 	fi
 	rm -rf "$TMPDIR_SELF"
 	exit "$rc"
@@ -587,7 +622,9 @@ cmd_stop() {
 	resolve_channel
 	state_init
 	resolve_token
+	lock_or_die
 	stop_listener "stopped by \`listen.sh stop\`."
+	release_lock
 	printf '%s\n' "${STOPPED:-No listener for --to $ROLE in $CHANNEL.}"
 }
 
@@ -635,10 +672,12 @@ cmd_listen() {
 	trap 'on_signal HUP' HUP
 
 	auth_test
+	lock_or_die
 	stop_listener "superseded by a newer listener on $TARGET_TS."
 	[[ -n "$STOPPED" ]] && printf '%s\n' "$STOPPED"
 	printf '%s %s\n' "$$" "$TARGET_TS" > "$PIDFILE"
 	OWN_PIDFILE=1
+	release_lock
 
 	local rc=0
 	fetch_thread || rc=$?

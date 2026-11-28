@@ -69,6 +69,7 @@ R="$S/resp"; body=""
 for c in "$R/$method@$ts.$n" "$R/$method@$ts" "$R/$method.$n" "$R/$method"; do
   [[ -f "$c" ]] && { body="$c"; break; }
 done
+[[ -f "$R/$method.delay" ]] && sleep "$(cat "$R/$method.delay")"
 code=200
 [[ -f "$body.code" ]] && code="$(cat "$body.code")"
 if [[ -f "$body.fail" ]]; then exit 7; fi
@@ -353,6 +354,37 @@ ADD_LINE="$(calls | grep -n "^reactions.add .*timestamp=$OTHER name=ear" | cut -
 if [[ -n "$RM_LINE" && -n "$ADD_LINE" && "$RM_LINE" -lt "$ADD_LINE" ]]; then
   pass "the old ear comes off before the new ear goes up"
 else fail "the old ear comes off before the new ear goes up (rm:$RM_LINE add:$ADD_LINE)"; fi
+
+# Two listeners started at once: each would find only a dead listener's record
+# (cleanup slowed so both are inside it together) and both run, one unrecorded.
+reset_stub
+printf '999999 %s\n' "1763500050.000050" > "$SANDBOX/state/AGENT.$CH.pid"
+printf '0.5' > "$SANDBOX/resp/reactions.remove.delay"
+replies "" "[$PARENT_MSG]"
+bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 60 > "$SANDBOX/a.out" 2>&1 &
+A=$!; BG_PIDS+=("$A")
+bash "$LISTEN" listen --to agent "$OTHER" --interval 1 --timeout 60 > "$SANDBOX/b.out" 2>&1 &
+B=$!; BG_PIDS+=("$B")
+SURVIVOR=""; i=0
+while [[ $i -lt 50 ]]; do
+  ALIVE=()
+  kill -0 "$A" 2>/dev/null && ALIVE+=("$A:a")
+  kill -0 "$B" 2>/dev/null && ALIVE+=("$B:b")
+  if [[ ${#ALIVE[@]} -eq 1 ]] && grep -q "^Listening on" "$SANDBOX/${ALIVE[0]#*:}.out"; then SURVIVOR="${ALIVE[0]%%:*}"; break; fi
+  sleep 0.1; i=$((i + 1))
+done
+read -r REC_PID _ < "$SANDBOX/state/AGENT.$CH.pid" 2>/dev/null || REC_PID=""
+if [[ -n "$SURVIVOR" && "$REC_PID" == "$SURVIVOR" ]]; then
+  pass "simultaneous starts leave exactly one listener, and it is the recorded one"
+else
+  fail "simultaneous starts leave exactly one listener, and it is the recorded one (alive: ${ALIVE[*]-}; recorded: $REC_PID)"
+  kill -TERM "$A" "$B" 2>/dev/null   # an unrecorded listener would otherwise run out its timeout
+fi
+run bash "$LISTEN" stop --to agent
+wait "$A"; A_STATUS=$?; wait "$B"; B_STATUS=$?
+if [[ $A_STATUS -eq 4 && $B_STATUS -eq 4 ]] && grep -q "Stopped the listener" <<<"$OUT" && [[ ! -f "$SANDBOX/state/AGENT.$CH.pid" ]]; then
+  pass "stop then stops the survivor; no listener is left running"
+else fail "stop then stops the survivor; no listener is left running ($A_STATUS/$B_STATUS: $OUT)"; fi
 
 # SIGTERM (what `stop` and a harness kill send) removes the ear.
 reset_stub
