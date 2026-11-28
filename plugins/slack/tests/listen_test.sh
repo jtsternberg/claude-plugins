@@ -310,6 +310,26 @@ if [[ $STATUS -eq 3 ]]; then
   pass "with a user token, the agent's own ack does not wake it"
 else fail "with a user token, the agent's own ack does not wake it ($STATUS: $OUT)"; fi
 
+# With a user token the human's own :eyes: on a later reply carries the token's
+# user id; it must not move the baseline past an earlier undelivered reply.
+reset_stub
+printf '{"ok":true,"user_id":"UHUMAN","url":"https://example.slack.com/","team":"Test"}' > "$SANDBOX/resp/auth.test"
+replies "" "[{\"ts\":\"$PARENT\",\"user\":\"UHUMAN\",\"text\":\"update\"},
+  {\"ts\":\"1763502050.000100\",\"user\":\"UHUMAN2\",\"text\":\"undelivered\"},
+  {\"ts\":\"1763502060.000100\",\"user\":\"UHUMAN2\",\"text\":\"later\",\"reactions\":[{\"name\":\"eyes\",\"users\":[\"UHUMAN\"]}]}]"
+run bash "$LISTEN" listen --to agent "$PARENT" --interval 10 --timeout 30
+if [[ $STATUS -eq 0 ]] && grep -q "undelivered" <<<"$OUT"; then
+  pass "a hand-added :eyes: under a user token never moves the baseline"
+else fail "a hand-added :eyes: under a user token never moves the baseline ($STATUS: $OUT)"; fi
+
+# The journal lost: the :eyes: still keeps a delivered reply from coming back.
+reset_stub
+replies "" "[$PARENT_MSG,{\"ts\":\"1763500100.000200\",\"user\":\"UHUMAN\",\"text\":\"old\",\"reactions\":[{\"name\":\"eyes\",\"users\":[\"UBOTSELF\"]}]}]"
+run bash "$LISTEN" listen --to agent "$PARENT" --interval 10 --timeout 30
+if [[ $STATUS -eq 3 ]]; then
+  pass "without the journal, a reply carrying our :eyes: is not re-delivered"
+else fail "without the journal, a reply carrying our :eyes: is not re-delivered ($STATUS: $OUT)"; fi
+
 # ---- listen: a reply arriving mid-wait ---------------------------------------
 reset_stub
 replies ".1" "[$PARENT_MSG]"

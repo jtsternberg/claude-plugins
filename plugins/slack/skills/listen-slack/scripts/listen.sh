@@ -28,8 +28,8 @@
 # Human reply: a thread message newer than the baseline that has a user, no
 # bot_id, no subtype other than thread_broadcast/file_share, was not posted by
 # this script, and has not already been marked seen (:eyes:) by it. The
-# default baseline is the newest reply this script already delivered (marked
-# seen), or the parent when none was — never the agent's own ack, so a reply
+# default baseline is the newest reply this script already delivered (per its
+# journal), or the parent when none was — never the agent's own ack, so a reply
 # that landed between delivery and the ack, or between `post` and `listen`,
 # still counts. --since <ts> overrides.
 #
@@ -501,11 +501,12 @@ JQ_HUMAN='
 
 # Only a delivery advances the baseline. An ack is newer than any reply the
 # human sent while the agent was composing it, so basing on the agent's own
-# posts would skip those replies for good.
+# posts would skip those replies for good. Deliveries come from the journal
+# alone: with a user token the human's own hand-added :eyes: looks exactly like
+# ours, so the reaction only guards against re-delivery and never moves this.
 auto_baseline() {
-	jq -r --arg parent "$TARGET_TS" --rawfile posted "$POSTED" --rawfile seenlog "$SEEN_LOG" --arg seen_name "$SEEN" \
-		--arg self_user "$SELF_USER" --arg self_bot "$SELF_BOT" \
-		"$JQ_HUMAN"' [ .[] | select(.ts != $parent and seen) | .ts ] + [$parent] | max' "$THREAD"
+	jq -r --arg parent "$TARGET_TS" --rawfile seenlog "$SEEN_LOG" \
+		'($seenlog | split("\n")) as $j | [ .[] | .ts as $t | select($t != $parent and ($j | any(. == $t))) | .ts ] + [$parent] | max' "$THREAD"
 }
 
 new_replies() { # baseline → JSON array of human replies newer than it
