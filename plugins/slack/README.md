@@ -1,13 +1,14 @@
 # slack
 
-Slack from the terminal, exposed to Claude as two skills that stay deliberately separate:
+Slack from the terminal, exposed to Claude as three skills that stay deliberately separate:
 
 | Skill | Direction | Grant |
 |-------|-----------|-------|
 | **`read-slack`** | Slack → Claude | A user token with read scopes. Sees what you see; cannot post, edit, or delete. |
 | **`notify-slack`** | Claude → Slack | An incoming webhook URL. Posts to **one** channel; cannot read anything. |
+| **`listen-slack`** | Claude ⇄ Slack | A bot token. Posts an update, reacts, and reads the threads of the messages it watches. |
 
-They use different credentials on purpose. Neither one can do the other's job, so a leak of either is bounded — the read token can't write, and the webhook URL can't read.
+They use different credentials on purpose, so a leak of any one is bounded — the read token can't write, the webhook URL can't read, and the listen bot sees only channels it was invited to.
 
 Both need `curl` and `jq` on `PATH`, and both optionally read their credential from 1Password via the `op` CLI instead of an env var.
 
@@ -172,9 +173,80 @@ Incoming webhooks also cannot delete a message once posted. Treat every send as 
 
 ---
 
+## `listen-slack` — posting an update and hearing back
+
+Post a status update, then wait — with zero model tokens — for a human to reply in its thread. While a listener runs, the watched message carries an **:ear:**; when a reply lands, the listener puts **:eyes:** on it, takes the :ear: off, prints the reply and exits, which wakes an agent that ran it as a background task.
+
+### Why a third credential
+
+Neither existing credential can do this. The notify webhook returns no message `ts` and cannot react, and the `read-slack` user token is read-only by design. `listen-slack` needs to post (to learn the `ts`), react, and read the threads it watches — so it gets its own token, named by role.
+
+### Setup: a bot token on the notify app
+
+The simplest home for it is the Slack app that already owns your notify webhook: add a bot user to it.
+
+1. **Add Bot Token Scopes.** In that app (<https://api.slack.com/apps>), open **OAuth & Permissions** → **Bot Token Scopes** and add:
+
+   | Scope | Enables |
+   |-------|---------|
+   | `chat:write` | `chat.postMessage` — post the update and get its `ts` |
+   | `reactions:write` | `reactions.add` / `reactions.remove` — the :ear: and :eyes: |
+   | `channels:history` | `conversations.replies` — read the watched thread (public channel) |
+   | `groups:history` | only if you listen in a **private** channel |
+
+2. **Reinstall.** Adding scopes requires **Reinstall to Workspace** on the same page; Slack grants nothing new until you do. After a reinstall, send one `notify-slack` message to confirm the webhook still posts.
+
+3. **Copy the Bot User OAuth Token** (`xoxb-…`) from **OAuth & Permissions**.
+
+4. **Invite the bot to the channel**: `/invite @<app name>` in it. A bot reads and reacts only in channels it is a member of.
+
+5. **Store it under a role name**, plus the channel id (from the channel's details, or any message link's `/archives/<id>/` segment):
+
+   ```bash
+   export SLACK_LISTEN_TOKEN_OP_REF_AGENT_NOTIFICATIONS="op://Employee/Slack notify/bot-token"   # or SLACK_LISTEN_TOKEN_AGENT_NOTIFICATIONS=xoxb-…
+   export SLACK_LISTEN_CHANNEL_AGENT_NOTIFICATIONS=C0123456789
+   ```
+
+   `--to agent-notifications` reads those (uppercased, `-` and `.` become `_`). There is no unsuffixed default.
+
+> **User token instead?** The script accepts an `xoxp-` user token in the same variable — add `chat:write` and `reactions:write` under **User Token Scopes** and reinstall. Posts and reactions then appear as *you*, and the bot-vs-human distinction rests on the script's journal of what it posted. Don't widen the `read-slack` token for this: that token's promise is read-only.
+
+### Verify
+
+```bash
+bash skills/listen-slack/scripts/listen.sh --check --to agent-notifications
+```
+
+Reports the identity, the scopes Slack grants the token (from the `x-oauth-scopes` header of `auth.test`), any missing required scope, and whether the channel is readable. It posts and reacts nothing.
+
+### Usage
+
+```bash
+# Post and listen in one step (run as a background task; its exit is the wake-up)
+skills/listen-slack/scripts/listen.sh post --to agent-notifications --listen --text-file /tmp/update.txt
+
+# Listen on an earlier message by ts or permalink
+skills/listen-slack/scripts/listen.sh listen --to agent-notifications 1763502924.627409 --timeout 2h
+
+# Ack in the thread (never wakes the listener), then listen on the parent again
+skills/listen-slack/scripts/listen.sh post --to agent-notifications --thread-ts 1763502924.627409 'On it.'
+
+# Stop listening and take the ear down
+skills/listen-slack/scripts/listen.sh stop --to agent-notifications
+```
+
+Polling defaults: interval default `20` seconds, timeout default `8h`. `conversations.replies` is a Tier 3 method (roughly 50 calls a minute per workspace), so keep `--interval` at 10 or above when several listeners run.
+
+Only one listener runs per role + channel: starting one stops the previous (its :ear: comes off first). Every exit removes the :ear: except SIGKILL, which no process can trap; the next `listen` or `stop` for that role + channel clears an :ear: a killed listener left behind. Exit codes: `0` reply, `3` timeout, `4` stopped or superseded, `1` error.
+
+Listener state (pid file, a journal of posted and seen `ts`) lives in `$SLACK_LISTEN_STATE_DIR`, default `${XDG_STATE_HOME:-~/.local/state}/slack-listen`.
+
+---
+
 ## Security notes
 
-- **Credentials never touch argv.** Both scripts hand their secret to `curl` via stdin (`--config -`), so neither the user token nor the webhook URL appears in `ps` or shell history.
+- **Credentials never touch argv.** All three scripts hand their secret to `curl` via stdin (`--config -`), so no token or webhook URL appears in `ps` or shell history.
 - **`notify-slack` refuses any URL that isn't `https://hooks.slack.com/…`**, so a mistyped host can't be handed the secret.
 - **The read app is read-only by construction** — no write scopes, no bot user. Even if that token leaked it could only *read* what its owner can already see. Rotate it anyway (Slack app → OAuth & Permissions → regenerate) if it's ever exposed.
 - **The webhook is write-only by construction** — it cannot read, cannot list, cannot leave the channel it was installed into. Rotate it in the app's **Incoming Webhooks** settings if exposed.
+- **The listen bot is bounded by channel membership** — it reads and reacts only where it was invited. Rotate its token under **OAuth & Permissions** if exposed.

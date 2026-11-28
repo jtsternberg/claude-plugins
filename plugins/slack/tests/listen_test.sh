@@ -375,6 +375,21 @@ run bash "$LISTEN" stop --to agent
 if kill -0 "$DECOY" 2>/dev/null; then pass "a pid that is not a listener is never signalled"; else fail "a pid that is not a listener is never signalled"; fi
 kill "$DECOY" 2>/dev/null
 
+# ---- documented defaults have one source ------------------------------------
+# docs/compounding.md: the defaults live in listen.sh; SKILL.md and the README
+# quote them in prose, so a canary asserts agreement.
+SCRIPT_INTERVAL="$(sed -n 's/^DEFAULT_INTERVAL=\([0-9]*\)$/\1/p' "$LISTEN")"
+SCRIPT_TIMEOUT="$(sed -n 's/^DEFAULT_TIMEOUT="\([0-9a-z]*\)"$/\1/p' "$LISTEN")"
+for doc in "$SCRIPT_DIR/../skills/listen-slack/SKILL.md" "$SCRIPT_DIR/../README.md"; do
+  label="$(basename "$doc")"
+  if [[ -n "$SCRIPT_INTERVAL" ]] && grep -q "default \`$SCRIPT_INTERVAL\`" "$doc" \
+     && [[ -n "$SCRIPT_TIMEOUT" ]] && grep -q "default \`$SCRIPT_TIMEOUT\`" "$doc"; then
+    pass "$label quotes the shipped defaults (interval $SCRIPT_INTERVAL, timeout $SCRIPT_TIMEOUT)"
+  else
+    fail "$label quotes the shipped defaults (interval '$SCRIPT_INTERVAL', timeout '$SCRIPT_TIMEOUT' not both found)"
+  fi
+done
+
 # ---- summary ----------------------------------------------------------------
 echo ""
 echo "$PASS passed, $FAIL failed"
