@@ -669,6 +669,9 @@ validate_listen_opts() {
 	TIMEOUT_S="$(to_seconds "$TIMEOUT_ARG")" || die "--timeout must look like 90, 90s, 30m, 8h or 1d: got '$TIMEOUT_ARG'"
 	[[ "$TIMEOUT_S" -gt 0 ]] || die "--timeout must be greater than zero."
 	[[ "$INTERVAL" =~ ^[0-9]+$ && "$INTERVAL" -ge 1 ]] || die "--interval must be a whole number of seconds, at least 1: got '$INTERVAL'"
+	# A zero nap would spin against the API.
+	[[ -z "${SLACK_LISTEN_TEST_NAP:-}" || "$SLACK_LISTEN_TEST_NAP" =~ ^([1-9][0-9]*(\.[0-9]+)?|0?\.[0-9]*[1-9][0-9]*)$ ]] \
+		|| die "SLACK_LISTEN_TEST_NAP must be a positive number of seconds: got '$SLACK_LISTEN_TEST_NAP'"
 }
 
 cmd_listen() {
@@ -729,7 +732,7 @@ cmd_listen() {
 		"$TARGET_TS" "${link:+ ($link)}" "$baseline" "$INTERVAL" "$TIMEOUT_ARG"
 
 	local deadline now nap remaining replies count transient=0 first=1 retry
-	deadline=$(( $(date +%s) + timeout_s ))
+	deadline=$(( $(now_s) + timeout_s ))
 	while :; do
 		if [[ $first -eq 1 ]]; then
 			first=0   # the baseline fetch already holds the current thread
@@ -740,7 +743,7 @@ cmd_listen() {
 				[[ "$retry" =~ ^[0-9]+$ ]] || retry="$INTERVAL"
 				printf 'Rate limited; waiting %ss.\n' "$retry" >&2
 				nap_for "$retry" "$deadline"
-				[[ $(date +%s) -lt $deadline ]] || timed_out
+				[[ $(now_s) -lt $deadline ]] || timed_out
 				continue
 			elif [[ $rc -eq 2 ]]; then
 				die_api conversations.replies "$FETCH_ERR"
@@ -768,7 +771,7 @@ cmd_listen() {
 			exit 0
 		fi
 
-		now=$(date +%s)
+		now=$(now_s)
 		[[ $now -lt $deadline ]] || timed_out
 		nap_for "$INTERVAL" "$deadline"
 	done
@@ -777,11 +780,21 @@ cmd_listen() {
 # nap_for <seconds> <deadline> — sleep in the background so a signal's trap
 # runs at once instead of after the sleep, and never past the deadline (the
 # clock is re-read, so a machine that slept through the deadline exits on wake).
+# SLACK_LISTEN_TEST_NAP (tests only) is a fake clock: each nap really sleeps
+# that many seconds but advances the listener's clock by the full nap, so
+# interval, Retry-After and --timeout all run as written, just faster.
+# --interval stays whole seconds so real use cannot outpace Slack's rate limit.
+CLOCK_SKEW=0
+now_s() { printf '%s' $(( $(date +%s) + CLOCK_SKEW )); }
 nap_for() {
 	local n="$1" remaining
-	remaining=$(( $2 - $(date +%s) ))
+	remaining=$(( $2 - $(now_s) ))
 	[[ $remaining -gt 0 ]] || return 0
 	[[ $n -le $remaining ]] || n=$remaining
+	if [[ -n "${SLACK_LISTEN_TEST_NAP:-}" ]]; then
+		CLOCK_SKEW=$((CLOCK_SKEW + n))
+		n="$SLACK_LISTEN_TEST_NAP"
+	fi
 	sleep "$n" & SLEEP_PID=$!
 	wait "$SLEEP_PID" || true
 	SLEEP_PID=""

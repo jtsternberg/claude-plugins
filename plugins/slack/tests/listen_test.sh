@@ -52,26 +52,37 @@ PARENT="1763500000.000100"
 STUB_DIR="$SANDBOX/bin"; mkdir -p "$STUB_DIR"
 cat > "$STUB_DIR/curl" <<'STUB'
 #!/usr/bin/env bash
+# Parsed with builtins only: every listen run makes several calls, and forks
+# here were most of the suite's runtime.
 S="$STUB_SANDBOX"
-config="$(cat)"
+config="" url="" out="" hdr="" json="" params="" ts=""
+while IFS= read -r line; do
+  config+="$line"$'\n'
+  v="${line#*= \"}"; v="${v%\"}"
+  case "$line" in
+    'url = "'*)            url="$v";;
+    'output = "'*)         out="$v";;
+    'dump-header = "'*)    hdr="$v";;
+    'data-binary = "@'*)   json="${v#@}";;
+    'data-urlencode = "'*) params+="$v "
+                           case "$v" in ts=*|timestamp=*) [[ -n "$ts" ]] || ts="${v#*=}";; esac;;
+  esac
+done
+method="${url##*/}"
 printf '%s\n' "$*" >> "$S/curl-argv"
-printf '%s\n---\n' "$config" >> "$S/curl-configs"
-field() { printf '%s' "$config" | sed -n "s/^$1 = \"\(.*\)\"\$/\1/p" | head -n 1; }
-url="$(field url)"; method="${url##*/}"
-out="$(field output)"; hdr="$(field dump-header)"
-params="$(printf '%s' "$config" | sed -n 's/^data-urlencode = "\(.*\)"$/\1/p' | tr '\n' ' ')"
-json="$(field data-binary)"; json="${json#@}"
+printf '%s---\n' "$config" >> "$S/curl-configs"
 [[ -n "$json" ]] && cp "$json" "$S/last-$method.json"
 printf '%s %s\n' "$method" "$params" >> "$S/calls"
-ts="$(printf '%s' "$config" | sed -nE 's/^data-urlencode = "(ts|timestamp)=(.*)"$/\2/p' | head -n 1)"
-cnt_file="$S/count.$method@$ts"; n=$(( $(cat "$cnt_file" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$cnt_file"
+cnt_file="$S/count.$method@$ts"; n=0
+[[ -f "$cnt_file" ]] && read -r n < "$cnt_file"
+n=$((n + 1)); printf '%s\n' "$n" > "$cnt_file"
 R="$S/resp"; body=""
 for c in "$R/$method@$ts.$n" "$R/$method@$ts" "$R/$method.$n" "$R/$method"; do
   [[ -f "$c" ]] && { body="$c"; break; }
 done
-[[ -f "$R/$method.delay" ]] && sleep "$(cat "$R/$method.delay")"
+[[ -f "$R/$method.delay" ]] && { read -r d < "$R/$method.delay"; sleep "$d"; }
 code=200
-[[ -f "$body.code" ]] && code="$(cat "$body.code")"
+[[ -f "$body.code" ]] && read -r code < "$body.code"
 if [[ -f "$body.fail" ]]; then exit 7; fi
 [[ -n "$out" ]] && { if [[ -n "$body" ]]; then cp "$body" "$out"; else printf '{"ok":true}' > "$out"; fi; }
 if [[ -n "$hdr" ]]; then
@@ -98,6 +109,12 @@ PARENT_MSG="{\"ts\":\"$PARENT\",\"bot_id\":\"BSELF\",\"user\":\"UBOTSELF\",\"tex
 export SLACK_LISTEN_STATE_DIR="$SANDBOX/state"
 export SLACK_LISTEN_TOKEN_AGENT="$FAKE_TOKEN"
 export SLACK_LISTEN_CHANNEL_AGENT="$CH"
+
+# Every nap takes 50ms of real time on the listener's fake clock. Background
+# listeners run without it: they wait for a signal, and a fake clock would run
+# out their --timeout first. One foreground case also runs it unset so the
+# real interval stays under test (docs/compounding.md, injectable delay).
+export SLACK_LISTEN_TEST_NAP=0.05
 
 run() { OUT="$("$@" 2>&1)"; STATUS=$?; }
 calls() { cat "$SANDBOX/calls" 2>/dev/null; }
@@ -217,7 +234,7 @@ else fail "ear on the parent, eyes on the reply, then the ear comes off (got: $S
 if [[ ! -f "$SANDBOX/state/AGENT.$CH.pid" ]]; then pass "a finished listener removes its pid file"; else fail "a finished listener removes its pid file"; fi
 
 # Re-listening without an ack must not wake on the reply it already saw.
-run bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 1
+run bash "$LISTEN" listen --to agent "$PARENT" --interval 10 --timeout 30
 if [[ $STATUS -eq 3 ]] && grep -q "Timed out" <<<"$OUT"; then
   pass "a reply already marked seen does not wake the next listener"
 else fail "a reply already marked seen does not wake the next listener ($STATUS: $OUT)"; fi
@@ -232,12 +249,11 @@ replies "" "[$PARENT_MSG,
   {\"ts\":\"$ACK_TS\",\"user\":\"UHUMAN\",\"text\":\"ack posted with a user token\"},
   {\"ts\":\"1763500350.000350\",\"user\":\"UBOTSELF\",\"bot_id\":\"BSELF\",\"text\":\"bot ack\"},
   {\"ts\":\"1763500360.000360\",\"user\":\"UHUMAN\",\"subtype\":\"channel_join\",\"text\":\"joined\"}]"
-START=$(date +%s)
-run bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 2
+run bash "$LISTEN" listen --to agent "$PARENT" --interval 10 --timeout 30
 if [[ $STATUS -eq 3 ]] && grep -q "Timed out: no human reply" <<<"$OUT"; then
   pass "bot posts, journaled acks, seen replies and join events never wake the listener"
 else fail "bot posts, journaled acks, seen replies and join events never wake the listener ($STATUS: $OUT)"; fi
-if [[ $(( $(date +%s) - START )) -ge 2 ]] && [[ "$(calls | grep -c '^conversations.replies')" -ge 2 ]]; then
+if [[ "$(calls | grep -c '^conversations.replies')" -ge 2 ]]; then
   pass "the timeout waits its whole budget, polling more than once"
 else fail "the timeout waits its whole budget, polling more than once"; fi
 if calls | grep -q "^reactions.remove .*timestamp=$PARENT name=ear"; then pass "timeout removes the ear"; else fail "timeout removes the ear"; fi
@@ -289,7 +305,7 @@ run bash "$LISTEN" post --to agent --thread-ts "$PARENT" 'on it'
 replies "" "[{\"ts\":\"$PARENT\",\"user\":\"UHUMAN\",\"text\":\"update\"},
   {\"ts\":\"1763502050.000100\",\"user\":\"UHUMAN\",\"text\":\"answered\",\"reactions\":[{\"name\":\"eyes\",\"users\":[\"UHUMAN\"]}]},
   {\"ts\":\"$ACK2\",\"user\":\"UHUMAN\",\"text\":\"on it\"}]"
-run bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 1
+run bash "$LISTEN" listen --to agent "$PARENT" --interval 10 --timeout 30
 if [[ $STATUS -eq 3 ]]; then
   pass "with a user token, the agent's own ack does not wake it"
 else fail "with a user token, the agent's own ack does not wake it ($STATUS: $OUT)"; fi
@@ -303,6 +319,22 @@ run bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 30
 if [[ $STATUS -eq 0 ]] && grep -q "later reply" <<<"$OUT"; then
   pass "a reply that arrives while waiting ends the listen"
 else fail "a reply that arrives while waiting ends the listen ($STATUS: $OUT)"; fi
+
+# With the nap seam unset the listener sleeps its real interval: a 1s budget at
+# --interval 1 allows two reads at most, where a collapsed nap allows dozens.
+reset_stub
+replies "" "[$PARENT_MSG]"
+run env -u SLACK_LISTEN_TEST_NAP bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 1
+READS="$(calls | grep -c '^conversations.replies')"
+if [[ $STATUS -eq 3 && "$READS" -ge 1 && "$READS" -le 2 ]]; then
+  pass "unset, the nap is the real --interval (reads in a 1s budget: $READS)"
+else fail "unset, the nap is the real --interval ($STATUS, reads: $READS: $OUT)"; fi
+
+reset_stub
+run env SLACK_LISTEN_TEST_NAP=0 bash "$LISTEN" listen --to agent "$PARENT" --timeout 1
+if [[ $STATUS -eq 1 ]] && grep -q "positive number" <<<"$OUT" && [[ ! -s "$SANDBOX/calls" ]]; then
+  pass "a zero test nap is refused rather than spinning"
+else fail "a zero test nap is refused rather than spinning ($STATUS: $OUT)"; fi
 
 # Rate limiting is waited out, not fatal.
 reset_stub
@@ -340,7 +372,7 @@ reset_stub
 OTHER="1763500900.000900"
 replies "@$PARENT" "[$PARENT_MSG]"
 replies "@$OTHER" "[{\"ts\":\"$OTHER\",\"bot_id\":\"BSELF\",\"text\":\"newer\"},{\"ts\":\"1763501000.000100\",\"user\":\"UHUMAN\",\"text\":\"on the newer one\"}]"
-bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 60 > "$SANDBOX/a.out" 2>&1 &
+env -u SLACK_LISTEN_TEST_NAP bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 60 > "$SANDBOX/a.out" 2>&1 &
 A=$!; BG_PIDS+=("$A")
 wait_listening
 run bash "$LISTEN" listen --to agent "$OTHER" --interval 1 --timeout 30
@@ -359,14 +391,14 @@ else fail "the old ear comes off before the new ear goes up (rm:$RM_LINE add:$AD
 # (cleanup slowed so both are inside it together) and both run, one unrecorded.
 reset_stub
 printf '999999 %s\n' "1763500050.000050" > "$SANDBOX/state/AGENT.$CH.pid"
-printf '0.5' > "$SANDBOX/resp/reactions.remove.delay"
+printf '0.3' > "$SANDBOX/resp/reactions.remove.delay"
 replies "" "[$PARENT_MSG]"
-bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 60 > "$SANDBOX/a.out" 2>&1 &
+env -u SLACK_LISTEN_TEST_NAP bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 60 > "$SANDBOX/a.out" 2>&1 &
 A=$!; BG_PIDS+=("$A")
-bash "$LISTEN" listen --to agent "$OTHER" --interval 1 --timeout 60 > "$SANDBOX/b.out" 2>&1 &
+env -u SLACK_LISTEN_TEST_NAP bash "$LISTEN" listen --to agent "$OTHER" --interval 1 --timeout 60 > "$SANDBOX/b.out" 2>&1 &
 B=$!; BG_PIDS+=("$B")
 SURVIVOR=""; i=0
-while [[ $i -lt 50 ]]; do
+while [[ $i -lt 150 ]]; do
   ALIVE=()
   kill -0 "$A" 2>/dev/null && ALIVE+=("$A:a")
   kill -0 "$B" 2>/dev/null && ALIVE+=("$B:b")
@@ -389,7 +421,7 @@ else fail "stop then stops the survivor; no listener is left running ($A_STATUS/
 # SIGTERM (what `stop` and a harness kill send) removes the ear.
 reset_stub
 replies "" "[$PARENT_MSG]"
-bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 60 > "$SANDBOX/a.out" 2>&1 &
+env -u SLACK_LISTEN_TEST_NAP bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 60 > "$SANDBOX/a.out" 2>&1 &
 A=$!; BG_PIDS+=("$A")
 wait_listening
 run bash "$LISTEN" stop --to agent
@@ -404,7 +436,7 @@ else fail "stop sends SIGTERM; the listener removes its ear and pid file ($A_STA
 reset_stub
 replies "" "[$PARENT_MSG]"
 set -m
-bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 60 > "$SANDBOX/a.out" 2>&1 &
+env -u SLACK_LISTEN_TEST_NAP bash "$LISTEN" listen --to agent "$PARENT" --interval 1 --timeout 60 > "$SANDBOX/a.out" 2>&1 &
 A=$!
 set +m
 BG_PIDS+=("$A")
