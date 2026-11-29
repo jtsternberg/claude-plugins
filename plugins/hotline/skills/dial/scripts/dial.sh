@@ -1692,8 +1692,16 @@ if [[ -n "$PREV_CALL_DIR" && -s "$PREV_CALL_DIR/you_should_know_since.txt" ]]; t
   export HOTLINE_YSK_SEED_MS=$(( ($(date +%s) - 2) * 1000 ))
   YSK_SID="$PREV_SESSION_ID"
   [[ -n "$YSK_SID" ]] || YSK_SID=$(tr -d '[:space:]' < "$PREV_CALL_DIR/session_id.txt" 2>/dev/null)
-  YSK_LATE=$(HOTLINE_YSK_LOCK_TRIES=3 ysk_late "$PREV_CALL_DIR" "$YSK_SID" 2>/dev/null) || YSK_LATE=""
+  YSK_RC=0
+  YSK_LATE=$(HOTLINE_YSK_LOCK_TRIES=3 ysk_late "$PREV_CALL_DIR" "$YSK_SID" 2>/dev/null) || YSK_RC=$?
   jq -e 'type == "object"' <<<"$YSK_LATE" >/dev/null 2>&1 || YSK_LATE=""
+  # A read that overran its bound (you-should-know.sh, HOTLINE_YSK_READ_TIMEOUT)
+  # did not look at the store, so the new call starts from the previous call's
+  # seed: its waiter relays whatever note this dial skipped, maybe again.
+  if [[ "$YSK_RC" == "$YSK_TIMED_OUT" ]]; then
+    YSK_PREV_SEED=$(tr -dc '0-9' < "$PREV_CALL_DIR/you_should_know_since.txt" 2>/dev/null)
+    [[ -n "$YSK_PREV_SEED" ]] && export HOTLINE_YSK_SEED_MS="$YSK_PREV_SEED"
+  fi
   YSK_CARRY="$PREV_CALL_DIR/you_should_know_carry.jsonl"
   if [[ -n "$YSK_LATE" ]] && jq -c '.notes[]' <<<"$YSK_LATE" > "$YSK_CARRY.$$" 2>/dev/null \
      && [[ -s "$YSK_CARRY.$$" ]] && mv -f "$YSK_CARRY.$$" "$YSK_CARRY" 2>/dev/null; then

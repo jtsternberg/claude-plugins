@@ -378,7 +378,8 @@ ysk_merge_response() {
   jq -e . "$f" >/dev/null 2>&1 || return 0
   sid=$(jq -r '.session_id // empty' "$f" 2>/dev/null) || sid=""
   [[ -n "$sid" ]] || sid=$(tr -d '[:space:]' < "$CALL_DIR/session_id.txt" 2>/dev/null) || sid=""
-  ysk=$(ysk_relay "$CALL_DIR" "$sid") || ysk=""
+  # A read that overran still prints the collected notes; nothing else waits on it.
+  ysk=$(ysk_relay "$CALL_DIR" "$sid") || true
   jq -e '(.notes | length) > 0 or .broken != null' <<<"$ysk" >/dev/null 2>&1 || ysk=""
   YSK_OUT="$ysk"
   if [[ -z "$ysk" ]] && ! jq -e 'has("you_should_know") or has("you_should_know_broken")' "$f" >/dev/null 2>&1; then

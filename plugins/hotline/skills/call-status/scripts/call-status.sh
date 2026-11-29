@@ -97,7 +97,8 @@ node "$READER" --call-dirs ${ARGS[@]+"${ARGS[@]}"} | while IFS= read -r raw; do
   fi
   sid=$(jq -r '.callee_session_id // empty' <<<"$line" 2>/dev/null)
   [[ -n "$sid" ]] || sid=$(tr -d '[:space:]' < "$dir/session_id.txt" 2>/dev/null)
-  ysk=$(HOTLINE_YSK_LOCK_TRIES=3 ysk_late "$dir" "$sid" 2>/dev/null) || ysk=""
+  # A read that overran its bound still prints the collected, unshown notes.
+  ysk=$(HOTLINE_YSK_LOCK_TRIES=3 ysk_late "$dir" "$sid" 2>/dev/null) || true
   if [[ -n "$ysk" ]] \
      && out=$(jq -c --argjson y "$ysk" '. + (if ($y.notes | length) > 0 then {you_should_know: $y.notes} else {} end)
           + (if $y.broken != null then {you_should_know_broken: $y.broken} else {} end)' <<<"$line" 2>/dev/null); then

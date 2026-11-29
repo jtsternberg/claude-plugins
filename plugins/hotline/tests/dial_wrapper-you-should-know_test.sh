@@ -123,6 +123,29 @@ wout=$(env HOME="$t/home" HOTLINE_POLL_SLEEP=0.1 bash "$HOTLINE_DIR/skills/dial/
 check "a dial killed after delivery → the next waiter on the new call still shows the note" $? "wout=$wout"
 
 
+# --- a prelude read that overruns its bound -----------------------------------
+# A copy of the plugin whose relay read resolves the transcript through a script
+# that stalls in a child holding stdout, as the reader on a huge transcript would
+# (the dial's own transcript-path.sh uses stay real). The dial must deliver on
+# time, and the new call must start from the previous seed so its waiter relays
+# the skipped note.
+t=$(new_env); note_leak "$t"; make_cmux "$t/bin"
+prev=$(prev_exchange "$t"); echo "$t/target" > "$prev/cwd.txt"
+offer "$t" "$(( ($(date +%s) - 30) * 1000 ))" "read skipped"
+mkdir -p "$t/plugin"; cp -R "$HOTLINE_DIR/scripts" "$HOTLINE_DIR/skills" "$t/plugin/"
+printf '#!/usr/bin/env bash\nsleep 30 & echo $! > "%s/child.pid"; wait\n' "$t" > "$t/plugin/scripts/ysk-stall.sh"
+sed -i.bak 's|/transcript-path.sh" --cwd|/ysk-stall.sh" --cwd|' "$t/plugin/scripts/you-should-know.sh"
+grep -q ysk-stall.sh "$t/plugin/scripts/you-should-know.sh" || echo "  (setup: the stall was not wired into the relay read)"
+S0=$(date +%s)
+HOTLINE_YSK_READ_TIMEOUT=0.3 follow_up "$t" "$t/plugin/skills/dial/scripts/dial.sh" "$prev"
+EL=$(( $(date +%s) - S0 ))
+seed=$(cat "$call_dir/you_should_know_since.txt" 2>/dev/null)
+[[ "$rc" -eq 0 && "$(jq -r .status <<<"$out")" == connected && $EL -le 8 \
+   && "$seed" == "$(cat "$prev/you_should_know_since.txt")" && ! -e "$prev/you_should_know_shown.jsonl" ]] \
+  && ! jq -e 'has("you_should_know")' <<<"$out" >/dev/null && ! kill -0 "$(cat "$t/child.pid")" 2>/dev/null
+check "a prelude read past HOTLINE_YSK_READ_TIMEOUT → delivered on time, new seed = previous seed" $? \
+  "rc=$rc elapsed=${EL}s seed=$seed prev=$(cat "$prev/you_should_know_since.txt") out=$out stderr=$(cat "$t/err.txt")"
+
 # --- an error after the prelude still carries the notes -----------------------
 # A follow-up paste that cannot be confirmed is stage `deliver` (delivery shard).
 t=$(new_env); note_leak "$t"; make_cmux "$t/bin"; make_side_opener "$t/side.sh"

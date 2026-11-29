@@ -97,11 +97,44 @@ _ysk_lock() { # <lock-dir> → 0 when held
   return 1
 }
 
+# The read (transcript path + reader) runs under a deadline, HOTLINE_YSK_READ_TIMEOUT
+# seconds (default 5, send.py's bound too): its callers hold up a waiter's `done`
+# or a follow-up's delivery. Past it the read's whole process group is killed —
+# the reader's jq children would otherwise keep the output pipe open — and the
+# run counts as having read nothing. Nothing is collected or marked shown, so the
+# note stays in the store for the next contact.
+YSK_TIMED_OUT=124
+_ysk_read() { # <cwd> <reader args...>
+  local cwd="$1" tp
+  shift
+  if [[ -n "$cwd" ]]; then
+    tp=$(bash "$(dirname "${BASH_SOURCE[0]}")/transcript-path.sh" --cwd "$cwd" --session "$2" 2>/dev/null) \
+      && set -- "$@" --transcript "$tp"
+  fi
+  bash "${BASH_SOURCE[0]}" "$@" 2>/dev/null
+}
+_ysk_bounded() { # <cmd...> → its stdout; exits YSK_TIMED_OUT when killed at the deadline
+  local secs="${HOTLINE_YSK_READ_TIMEOUT:-5}"
+  [[ "$secs" =~ ^[0-9]*\.?[0-9]+$ ]] || secs=5
+  # set -m, in this subshell only, puts each background job in its own process
+  # group, so one kill reaches every child.
+  (
+    set -m
+    "$@" </dev/null & pid=$!
+    { sleep "$secs"; kill -9 -- "-$pid"; } </dev/null >/dev/null 2>&1 & dog=$!
+    rc=0; wait "$pid" || rc=$?
+    kill -9 -- "-$dog" 2>/dev/null || true
+    if (( rc == 137 )); then rc=$YSK_TIMED_OUT; fi
+    exit "$rc"
+  ) 2>/dev/null
+}
+
 # Prints {"notes":[every note collected for this call],"broken":…}; prints
 # nothing for a call this does not apply to (Codex, remote, or a call dir dialed
-# before seeds existed). Never fails its caller.
+# before seeds existed). Never fails its caller, except that a read that overran
+# prints the collected notes alone and returns YSK_TIMED_OUT.
 ysk_relay() { # <call-dir> <callee-session-id>
-  local d="$1" sid="$2" since kind cwd tp out args=() f lock broken
+  local d="$1" sid="$2" since kind cwd out args=() f lock broken rc=0
   [[ -n "$sid" && -s "$d/$YSK_MARK_FILE" ]] || return 0
   kind=$(tr -d "[:space:]" 2>/dev/null < "$d/agent_kind.txt")
   [[ "${kind:-claude}" == claude && ! -s "$d/remote_target.txt" ]] || return 0
@@ -111,11 +144,8 @@ ysk_relay() { # <call-dir> <callee-session-id>
   [[ -s "$d/claude_config_dir.txt" ]] && args+=(--config-dir "$(cat "$d/claude_config_dir.txt")")
   [[ "$(tr -d "[:space:]" 2>/dev/null < "$d/transport.txt")" == headless ]] && args+=(--headless)
   cwd=$(cat "$d/cwd.txt" 2>/dev/null)
-  if [[ -n "$cwd" ]]; then
-    tp=$(bash "$(dirname "${BASH_SOURCE[0]}")/transcript-path.sh" --cwd "$cwd" --session "$sid" 2>/dev/null) \
-      && args+=(--transcript "$tp")
-  fi
-  out=$(bash "${BASH_SOURCE[0]}" "${args[@]}" 2>/dev/null) || out=""
+  out=$(_ysk_bounded _ysk_read "$cwd" "${args[@]}") || { rc=$?; out=""; }
+  (( rc == YSK_TIMED_OUT )) || rc=0
   jq -e 'type == "object" and (.notes | type == "array")' <<<"$out" >/dev/null 2>&1 || out='{"notes":[],"broken":null}'
   f="$d/$YSK_NOTES_FILE" lock="$d/you_should_know.lock"
   if jq -e '.notes | length > 0' <<<"$out" >/dev/null && _ysk_lock "$lock"; then
@@ -138,6 +168,7 @@ ysk_relay() { # <call-dir> <callee-session-id>
     | jq -sc --argjson b "$broken" 'reduce .[] as $n ({seen: {}, out: []};
         "\($n.shownAt)\u0000\($n.line)" as $k
         | if .seen[$k] then . else .seen[$k] = true | .out += [$n] end) | {notes: .out, broken: $b}'
+  return "$rc"
 }
 
 # Which notes a caller has been shown, by key (shownAt + line), one {shownAt, line}
@@ -168,16 +199,18 @@ ysk_mark_shown() { # <call-dir> <notes-json-array>
 # exchange's waiter has returned; and the follow-up prompt counts toward the two
 # that wipe a note, so the dial reads before it delivers. Prints
 # {"notes":[read or collected, never shown],"broken":…}, or nothing when there is
-# nothing to show; hand `.notes` to ysk_mark_shown once printed.
+# nothing to show; hand `.notes` to ysk_mark_shown once printed. Returns
+# YSK_TIMED_OUT, after printing, when ysk_relay's read overran.
 ysk_late() { # <call-dir> <callee-session-id>
-  local out shown
-  out=$(ysk_relay "$1" "$2") || out=""
-  [[ -n "$out" ]] || return 0
+  local out shown rc=0
+  out=$(ysk_relay "$1" "$2") || rc=$?
+  [[ -n "$out" ]] || return "$rc"
   shown=$(_ysk_collected "$1/$YSK_SHOWN_FILE" | jq -sc '.') || shown=""
   jq -c --argjson s "${shown:-[]}" '
     (reduce $s[] as $n ({}; .["\($n.shownAt)\u0000\($n.line)"] = true)) as $m
     | {notes: [.notes[] | select($m["\(.shownAt)\u0000\(.line)"] | not)], broken}
-    | select((.notes | length) > 0 or .broken != null)' <<<"$out" 2>/dev/null || true
+    | select((.notes | length) > 0 or .broken != null)' <<<"$out" 2>/dev/null
+  return "$rc"
 }
 
 # The collected notes, one per line, skipping any line that does not parse.

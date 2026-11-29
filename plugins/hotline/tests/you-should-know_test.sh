@@ -320,6 +320,49 @@ wait "$POLLER" 2>/dev/null
 check "a consumer that waits for done, then reads response.json, sees the notes" $? \
   "rc=$RC out=$OUT seen=$(cat "$T/seen-at-done.json" 2>/dev/null)"
 
+echo "bounded read:"
+# A copy of the plugin whose transcript-path.sh stalls for `$1` seconds in a child
+# that holds stdout, the way the reader's jq on a huge transcript would.
+slow_plugin() { # <seconds> → plugin root
+  local p; p=$(mktemp -d "$T/plug-XXXXXX")
+  cp -R "$ROOT/scripts" "$ROOT/skills" "$p/"
+  printf '#!/usr/bin/env bash\nsleep %s & echo $! > "%s/child.pid"; wait\necho /nonexistent.jsonl\n' "$1" "$p" > "$p/scripts/transcript-path.sh"
+  echo "$p"
+}
+P=$(slow_plugin 30)
+h=$(new_home); CD=$(mk_call "$h"); store "$h" a "$(offer "$SID" $((NOW_MS + 10)) "skipped read")"
+printf '%s\n' "$(jq -nc --argjson at $((NOW_MS + 5)) '{tag:"Heads up", line:"earlier", explanation:"", shownAt:$at}')" > "$CD/you_should_know.jsonl"
+S0=$(date +%s)
+OUT=$(source "$P/scripts/you-should-know.sh"; HOME="$h" HOTLINE_YSK_READ_TIMEOUT=0.3 ysk_relay "$CD" "$SID"); RC=$?
+EL=$(( $(date +%s) - S0 ))
+[[ $RC -eq 124 && $EL -le 3 && "$(jq -c '[.notes[].line]' <<<"$OUT")" == '["earlier"]' \
+   && "$(wc -l < "$CD/you_should_know.jsonl" | tr -d ' ')" == 1 ]] && ! kill -0 "$(cat "$P/child.pid")" 2>/dev/null
+check "a read past HOTLINE_YSK_READ_TIMEOUT is killed with its children: rc 124, collected notes only" $? \
+  "rc=$RC elapsed=${EL}s out=$OUT child=$(cat "$P/child.pid" 2>/dev/null)"
+LATE=$(HOME="$h" ysk_late "$CD" "$SID")
+[[ "$(jq -c '[.notes[].line]' <<<"$LATE")" == '["earlier","skipped read"]' ]]
+check "…the skipped note is still there for the next contact" $? "late=$LATE"
+
+h=$(new_home); CD=$(mk_call "$h"); store "$h" a "$(offer "$SID" $((NOW_MS + 10)) "past done")"
+cp "$CD/response.json" "$T/response.before"
+S0=$(date +%s)
+OUT=$(env HOME="$h" HOTLINE_POLL_SLEEP=0.1 HOTLINE_YSK_READ_TIMEOUT=0.3 bash "$P/skills/dial/scripts/wait-for-response.sh" "$CD" --timeout 10 2>/dev/null); RC=$?
+EL=$(( $(date +%s) - S0 ))
+[[ $RC -eq 0 && $EL -le 3 && "$OUT" == "$(jq -c . "$T/response.before")" ]] && cmp -s "$T/response.before" "$CD/response.json" \
+  && [[ -e "$CD/done" && ! -e "$CD/you_should_know_shown.jsonl" ]]
+check "a waiter whose read overruns returns on time with response.json untouched, nothing marked shown" $? \
+  "rc=$RC elapsed=${EL}s out=$OUT"
+wait_on "$h" "$CD"
+[[ "$(jq -r '.you_should_know[0].line' <<<"$OUT")" == "past done" ]]
+check "…and the next waiter run relays that note" $? "out=$OUT"
+
+# HOTLINE_YSK_READ_TIMEOUT unset: the shipped default outlasts a half-second read.
+P=$(slow_plugin 0.5)
+h=$(new_home); CD=$(mk_call "$h"); store "$h" a "$(offer "$SID" $((NOW_MS + 10)) "slow but in time")"
+OUT=$(source "$P/scripts/you-should-know.sh"; unset HOTLINE_YSK_READ_TIMEOUT; HOME="$h" ysk_relay "$CD" "$SID"); RC=$?
+[[ $RC -eq 0 && "$(jq -r '.notes[0].line' <<<"$OUT")" == "slow but in time" ]]
+check "the default deadline lets a 0.5s read finish" $? "rc=$RC out=$OUT"
+
 echo "concurrency:"
 h=$(new_home); CD=$(mk_call "$h"); store "$h" a "$(offer "$SID" $((NOW_MS + 10)) "only one")"
 pids=()
