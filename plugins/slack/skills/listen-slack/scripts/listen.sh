@@ -6,6 +6,7 @@
 # Usage:
 #   listen.sh --check --to <role> [--channel <id>]
 #   listen.sh post    --to <role> [--channel <id>] [--thread-ts <ts>] [--dry-run]
+#                     [--no-session-link]
 #                     [--listen [listen options]]
 #                     [text | --text <s> | --text-file <path> | stdin]
 #   listen.sh listen  --to <role> [--channel <id>] <ts | permalink>
@@ -14,6 +15,10 @@
 #
 # post    chat.postMessage; prints channel=, ts= and permalink= lines. With
 #         --listen it then listens on that ts in the same process — no gap.
+#         From a Claude Code session with Remote Control on
+#         ($CLAUDE_CODE_BRIDGE_SESSION_ID set) the text ends with a
+#         "<https://claude.ai/code/…|Open Claude session>" line, unless it
+#         already links that session or --no-session-link is passed.
 # listen  Adds :ear: to the message, polls its thread every --interval seconds,
 #         and as soon as a human reply lands: adds :eyes: to each new reply,
 #         removes the :ear:, and exits 0 printing the replies.
@@ -74,6 +79,7 @@ TIMEOUT_ARG="$DEFAULT_TIMEOUT"
 INTERVAL="$DEFAULT_INTERVAL"
 DRY_RUN=0
 LISTEN_AFTER=0
+SESSION_LINK=1
 POSITIONAL=""
 POSITIONAL_N=0
 
@@ -89,6 +95,8 @@ die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 # shellcheck source=../../../scripts/op-read.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/op-read.sh"
+# shellcheck source=../../../scripts/session-link.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/session-link.sh"
 
 usage() { awk 'NR>2 && /^# =+$/{exit} NR>2{sub(/^# ?/,""); print}' "${BASH_SOURCE[0]}"; }
 
@@ -107,6 +115,7 @@ while [[ $# -gt 0 ]]; do
 		--interval)    INTERVAL="${2:-}"; [[ -n "$INTERVAL" ]] || die "--interval needs seconds"; shift 2;;
 		--dry-run)     DRY_RUN=1; shift;;
 		--listen)      LISTEN_AFTER=1; shift;;
+		--no-session-link) SESSION_LINK=0; shift;;
 		-h|--help)     usage; exit 0;;
 		-)             POSITIONAL="$(cat)"; POSITIONAL_N=$((POSITIONAL_N + 1)); shift;;
 		-*)            die "Unknown option: $1";;
@@ -612,6 +621,9 @@ cmd_post() {
 	# Trailing newlines render as blank lines in Slack.
 	trimmed="$(cat "$text_src")"; printf '%s' "$trimmed" > "$text_src"; unset trimmed
 	[[ -s "$text_src" ]] || die "Message text is empty."
+	local link=""
+	if [[ $SESSION_LINK -eq 1 ]]; then link="$(slack_session_link "$text_src")"; fi
+	if [[ -n "$link" ]]; then printf '\n%s' "$link" >> "$text_src"; fi
 	local len; len=$(wc -c < "$text_src" | tr -d ' ')
 	[[ "$len" -le "$MAX_TEXT" ]] || die "Message is $len bytes; Slack's limit for a message's text is $MAX_TEXT. Post a summary plus a link."
 

@@ -56,7 +56,7 @@ bash "$SKILL_DIR/scripts/listen.sh" post --to agent-notifications --listen --tex
 
 A reply that lands before the listener's first read still counts: the baseline is the newest reply the script already delivered (the parent when none was), not the moment listening began.
 
-The message rides a file or stdin, not argv, for the same reason as in `notify-slack`. Slack markup is not Markdown — `*bold*`, `<url|label>`, no headings or tables; the `collab-tools` plugin's `temp-draft` skill carries the reference at `references/slack-formatting.md`.
+The message rides a file or stdin, not argv, for the same reason as in `notify-slack`. Like `notify-slack`, a post from a Claude Code session with Remote Control on ends with an `Open Claude session` link back to that session (from `$CLAUDE_CODE_BRIDGE_SESSION_ID`), unless the text already links it; `--no-session-link` turns it off for one post. Slack markup is not Markdown — `*bold*`, `<url|label>`, no headings or tables; the `collab-tools` plugin's `temp-draft` skill carries the reference at `references/slack-formatting.md`.
 
 To listen on a message posted earlier, pass its `ts` (or permalink):
 

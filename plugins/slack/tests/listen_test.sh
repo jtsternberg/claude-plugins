@@ -41,6 +41,8 @@ while IFS='=' read -r var _; do
   [[ -n "$var" ]] && unset "$var"
 done < <(env | grep -E '^SLACK_LISTEN' || true)
 export HOME="$SANDBOX/home"; mkdir -p "$HOME"
+# Claude Code sessions set this; the session-link cases set it explicitly.
+unset CLAUDE_CODE_BRIDGE_SESSION_ID
 unset XDG_STATE_HOME
 
 # Not shaped like a real token beyond the prefix the script checks.
@@ -217,6 +219,29 @@ else fail "message and token ride the stdin config and a file, never argv"; fi
 if grep -qx "$PARENT" "$SANDBOX/state/AGENT.$CH.posted"; then
   pass "post records its own ts so the listener never counts it"
 else fail "post records its own ts so the listener never counts it"; fi
+
+# The link logic is shared with notify-slack (plugins/slack/scripts/
+# session-link.sh, edge cases pinned in notify_test.sh); these pin that `post`
+# uses it.
+LINK='<https://claude.ai/code/session_TEST01|Open Claude session>'
+reset_stub
+printf '{"ok":true,"channel":"%s","ts":"%s"}' "$CH" "$PARENT" > "$SANDBOX/resp/chat.postMessage"
+run env CLAUDE_CODE_BRIDGE_SESSION_ID=session_TEST01 bash "$LISTEN" post --to agent 'done'
+if [[ $STATUS -eq 0 ]] && [[ "$(jq -r .text "$SANDBOX/last-chat.postMessage.json")" == "done"$'\n'"$LINK" ]]; then
+  pass "post from a Remote Control session ends with the session link"
+else fail "post from a Remote Control session ends with the session link ($STATUS: $(jq -c .text "$SANDBOX/last-chat.postMessage.json" 2>/dev/null))"; fi
+run env CLAUDE_CODE_BRIDGE_SESSION_ID=session_TEST01 bash "$LISTEN" post --to agent --no-session-link 'done'
+if [[ $STATUS -eq 0 ]] && [[ "$(jq -r .text "$SANDBOX/last-chat.postMessage.json")" == "done" ]]; then
+  pass "post --no-session-link suppresses the link"
+else fail "post --no-session-link suppresses the link ($STATUS: $(jq -c .text "$SANDBOX/last-chat.postMessage.json" 2>/dev/null))"; fi
+run env CLAUDE_CODE_BRIDGE_SESSION_ID=session_TEST01 bash "$LISTEN" post --to agent 'see <https://claude.ai/code/session_TEST01|mine>'
+if [[ $STATUS -eq 0 ]] && [[ "$(jq -r .text "$SANDBOX/last-chat.postMessage.json")" == 'see <https://claude.ai/code/session_TEST01|mine>' ]]; then
+  pass "post text that already links this session gets no second link"
+else fail "post text that already links this session gets no second link ($STATUS: $(jq -c .text "$SANDBOX/last-chat.postMessage.json" 2>/dev/null))"; fi
+run bash "$LISTEN" post --to agent 'done'
+if [[ $STATUS -eq 0 ]] && [[ "$(jq -r .text "$SANDBOX/last-chat.postMessage.json")" == "done" ]]; then
+  pass "post outside a Remote Control session adds no link"
+else fail "post outside a Remote Control session adds no link ($STATUS)"; fi
 
 reset_stub
 printf '{"ok":false,"error":"not_in_channel"}' > "$SANDBOX/resp/chat.postMessage"

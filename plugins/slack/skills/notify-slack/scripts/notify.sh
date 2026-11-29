@@ -58,6 +58,8 @@ die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 # shellcheck source=../../../scripts/op-read.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/op-read.sh"
+# shellcheck source=../../../scripts/session-link.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/session-link.sh"
 
 # ---- webhook URL resolution -------------------------------------------------
 
@@ -167,17 +169,10 @@ unset TRIMMED
 
 [[ -s "$TEXT_SRC" ]] || die "Message text is empty."
 
-# The id is spliced into mrkdwn, so anything outside the shape Claude Code
-# issues (session_<alnum>) is dropped rather than escaped. Callers that already
-# link the session themselves (the overseer, with its own label) are left alone.
 LINK=""
-BRIDGE_ID="${CLAUDE_CODE_BRIDGE_SESSION_ID:-}"
-if [[ $SESSION_LINK -eq 1 && "$BRIDGE_ID" =~ ^session_[A-Za-z0-9]+$ ]]; then
-	SESSION_URL="https://claude.ai/code/$BRIDGE_ID"
-	if ! grep -qF "$SESSION_URL" "$TEXT_SRC" ${BLOCKS_FILE:+"$BLOCKS_FILE"}; then
-		LINK="<$SESSION_URL|Open Claude session>"
-		[[ -n "$BLOCKS_FILE" ]] || printf '\n%s' "$LINK" >> "$TEXT_SRC"
-	fi
+if [[ $SESSION_LINK -eq 1 ]]; then
+	LINK="$(slack_session_link "$TEXT_SRC" ${BLOCKS_FILE:+"$BLOCKS_FILE"})"
+	if [[ -n "$LINK" && -z "$BLOCKS_FILE" ]]; then printf '\n%s' "$LINK" >> "$TEXT_SRC"; fi
 fi
 
 TEXT_LEN=$(wc -c < "$TEXT_SRC" | tr -d ' ')

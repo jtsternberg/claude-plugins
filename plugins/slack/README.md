@@ -236,6 +236,8 @@ skills/listen-slack/scripts/listen.sh post --to agent-notifications --thread-ts 
 skills/listen-slack/scripts/listen.sh stop --to agent-notifications
 ```
 
+Each `post` ends with the same `Open Claude session` link `notify-slack` adds, under the same rules (Remote Control on, the text doesn't already link the session, no `--no-session-link`).
+
 Polling defaults: interval default `20` seconds, timeout default `8h`. `conversations.replies` is a Tier 3 method (roughly 50 calls a minute per workspace), so keep `--interval` at 10 or above when several listeners run.
 
 Only one listener runs per role + channel, even when two start at the same moment: starting one stops the previous (its :ear: comes off first). Every exit removes the :ear: except SIGKILL, which no process can trap; the next `listen` or `stop` for that role + channel clears an :ear: a killed listener left behind, and retries any :ear: whose removal failed until it comes off. Exit codes: `0` reply, `3` timeout, `4` stopped or superseded, `1` error.
