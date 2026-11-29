@@ -27,10 +27,11 @@
 # when the text already links the same session.
 #
 # Auth: with --to <name>, resolves the webhook URL from SLACK_WEBHOOK_URL_<NAME>
-# or a 1Password ref in SLACK_WEBHOOK_OP_REF_<NAME> via `op read` — name each
+# or a 1Password ref in SLACK_WEBHOOK_OP_REF_<NAME> via `op read` (`--account`
+# from SLACK_WEBHOOK_OP_ACCOUNT_<NAME> when set) — name each
 # webhook for the ROLE its notifications play, since the URL says nothing and
 # the channel behind it can be re-pointed. With no --to, the unsuffixed
-# SLACK_WEBHOOK_URL / SLACK_WEBHOOK_OP_REF are used.
+# SLACK_WEBHOOK_URL / SLACK_WEBHOOK_OP_REF / SLACK_WEBHOOK_OP_ACCOUNT are used.
 # The URL is handed to curl on stdin (--config -) so it never appears in argv /
 # `ps` / shell history — it is a bearer secret, and Slack revokes leaked ones.
 #
@@ -55,6 +56,9 @@ MAX_TEXT=40000
 
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
+# shellcheck source=../../../scripts/op-read.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/op-read.sh"
+
 # ---- webhook URL resolution -------------------------------------------------
 
 # resolve_webhook — fill WEBHOOK_URL/WEBHOOK_SOURCE from the environment.
@@ -63,7 +67,7 @@ die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 # retargeted by the payload, so several destinations means several URLs. The
 # --to suffix convention is how a caller picks between them by role.
 resolve_webhook() {
-	local url_var="SLACK_WEBHOOK_URL" ref_var="SLACK_WEBHOOK_OP_REF" suffix=""
+	local url_var="SLACK_WEBHOOK_URL" ref_var="SLACK_WEBHOOK_OP_REF" account_var="SLACK_WEBHOOK_OP_ACCOUNT" suffix=""
 	if [[ -n "$TARGET" ]]; then
 		# Uppercase, and map the characters legal in a name but not in a shell
 		# variable (-, ., space) onto _.
@@ -71,12 +75,12 @@ resolve_webhook() {
 		[[ "$suffix" =~ ^[A-Z0-9_]+$ ]] || die "--to name must be alphanumeric (plus - . _): got '$TARGET'"
 		url_var="SLACK_WEBHOOK_URL_$suffix"
 		ref_var="SLACK_WEBHOOK_OP_REF_$suffix"
+		account_var="SLACK_WEBHOOK_OP_ACCOUNT_$suffix"
 	fi
 
 	if [[ -n "${!ref_var:-}" ]]; then
-		command -v op >/dev/null 2>&1 || die "$ref_var is set but the 1Password CLI (op) is not installed."
-		WEBHOOK_URL="$(op read "${!ref_var}")" || die "Failed to read webhook URL from 1Password ref: ${!ref_var}"
-		WEBHOOK_SOURCE="$ref_var (1Password)"
+		WEBHOOK_URL="$(slack_op_read "$ref_var" "$account_var" "webhook URL")" || exit 1
+		WEBHOOK_SOURCE="$(slack_op_source "$ref_var" "$account_var")"
 	elif [[ -n "${!url_var:-}" ]]; then
 		WEBHOOK_URL="${!url_var}"
 		WEBHOOK_SOURCE="$url_var"

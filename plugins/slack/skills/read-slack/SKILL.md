@@ -25,7 +25,7 @@ It is **read-only** and scoped to **your own visibility** — only the channels 
 The script needs a Slack **user token** (`xoxp-…`) and the `curl` + `jq` tools. If setup isn't done yet, the plugin README has the full walkthrough of creating the Slack app, requesting install approval, and minting the token. It is at `${CLAUDE_PLUGIN_ROOT}/README.md` — Codex: substitute the installed plugin directory for that token. Provide the token one of two ways:
 
 - `export SLACK_USER_TOKEN=xoxp-…`, or
-- `export SLACK_TOKEN_OP_REF="op://Employee/Slack read-only/token"` (1Password ref; the script resolves it via `op read` so the token never lands in your shell env).
+- `export SLACK_TOKEN_OP_REF="op://Employee/Slack read-only/token"` (1Password ref; the script resolves it via `op read` so the token never lands in your shell env). With several 1Password accounts signed in, also set `SLACK_TOKEN_OP_ACCOUNT` to the account that holds it (passed as `op read --account`), or `OP_ACCOUNT`.
 
 The token is passed to `curl` on stdin, never on the command line — it won't show up in `ps` or shell history.
 

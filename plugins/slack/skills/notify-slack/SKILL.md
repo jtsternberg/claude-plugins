@@ -23,7 +23,7 @@ The trade-off is that the destination is fixed. `channel`, `username`, and `icon
 The script needs a webhook URL and the `curl` + `jq` tools. The plugin README walks through it: create a Slack app, activate Incoming Webhooks, **Add New Webhook to Workspace**, pick the channel, copy the URL. That README is at `${CLAUDE_PLUGIN_ROOT}/README.md` — Codex: substitute the installed plugin directory for that token. Then store the URL under a name that says what the notifications are for:
 
 - `export SLACK_WEBHOOK_URL_AGENT_NOTIFICATIONS=https://hooks.slack.com/services/…`, or
-- `export SLACK_WEBHOOK_OP_REF_AGENT_NOTIFICATIONS="op://Employee/Slack notify/agent-notifications"` (1Password ref; the script resolves it via `op read` so the URL never sits in your shell env).
+- `export SLACK_WEBHOOK_OP_REF_AGENT_NOTIFICATIONS="op://Employee/Slack notify/agent-notifications"` (1Password ref; the script resolves it via `op read` so the URL never sits in your shell env). With several 1Password accounts signed in, also set `SLACK_WEBHOOK_OP_ACCOUNT_AGENT_NOTIFICATIONS` to the account that holds it (passed as `op read --account`), or `OP_ACCOUNT`.
 
 **Name every webhook for the role its notifications play, not for the channel behind it.** A webhook URL reveals nothing about where it posts, so the variable name is the only place that meaning lives — and a role name survives re-pointing the webhook at a different channel, which a channel name would not. `--to agent-notifications` reads `SLACK_WEBHOOK_URL_AGENT_NOTIFICATIONS` (uppercased, with `-` and `.` becoming `_`). `--to` refuses to fall back, so a name that doesn't resolve is an error rather than a message in the wrong place. The unsuffixed `SLACK_WEBHOOK_URL` works as a default when there is exactly one webhook, but it tells the next reader nothing.
 
@@ -87,7 +87,7 @@ SKILL_DIR="${CLAUDE_SKILL_DIR}"
 bash "$SKILL_DIR/scripts/notify.sh" --to alerts 'Disk at 91% on build-02.'
 ```
 
-`--to` also accepts `SLACK_WEBHOOK_OP_REF_<NAME>` for a 1Password-held URL. When a `--to` name resolves to nothing the script stops — it never falls back to another webhook.
+`--to` also accepts `SLACK_WEBHOOK_OP_REF_<NAME>` for a 1Password-held URL, with `SLACK_WEBHOOK_OP_ACCOUNT_<NAME>` naming its 1Password account. When a `--to` name resolves to nothing the script stops — it never falls back to another webhook.
 
 ## Replying in a thread
 

@@ -9,7 +9,8 @@
 #   --check                   Verify deps + token + auth.test
 #
 # Auth: resolves a user token (xoxp-…) from $SLACK_USER_TOKEN, or from a
-# 1Password ref in $SLACK_TOKEN_OP_REF via `op read`. The token is handed to
+# 1Password ref in $SLACK_TOKEN_OP_REF via `op read` (`--account` from
+# $SLACK_TOKEN_OP_ACCOUNT when set). The token is handed to
 # curl on stdin (--config -) so it never appears in argv / `ps` / shell history.
 #
 # Deps: curl, jq. (op only if SLACK_TOKEN_OP_REF is used.)
@@ -21,10 +22,12 @@ TOKEN=""
 
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
+# shellcheck source=../../../scripts/op-read.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/op-read.sh"
+
 resolve_token() {
 	if [[ -n "${SLACK_TOKEN_OP_REF:-}" ]]; then
-		command -v op >/dev/null 2>&1 || die "SLACK_TOKEN_OP_REF is set but the 1Password CLI (op) is not installed."
-		TOKEN="$(op read "$SLACK_TOKEN_OP_REF")" || die "Failed to read token from 1Password ref: $SLACK_TOKEN_OP_REF"
+		TOKEN="$(slack_op_read SLACK_TOKEN_OP_REF SLACK_TOKEN_OP_ACCOUNT token)" || exit 1
 	elif [[ -n "${SLACK_USER_TOKEN:-}" ]]; then
 		TOKEN="$SLACK_USER_TOKEN"
 	else
@@ -187,7 +190,7 @@ cmd_check() {
 	resp="$(slack_api auth.test)"
 	printf 'OK — authenticated as %s in workspace %s.\n' \
 		"$(jq -r '.user' <<<"$resp")" "$(jq -r '.team' <<<"$resp")"
-	printf 'Token source: %s\n' "${SLACK_TOKEN_OP_REF:+1Password ($SLACK_TOKEN_OP_REF)}${SLACK_TOKEN_OP_REF:-SLACK_USER_TOKEN env}"
+	printf 'Token source: %s\n' "${SLACK_TOKEN_OP_REF:+1Password ($SLACK_TOKEN_OP_REF${SLACK_TOKEN_OP_ACCOUNT:+, account $SLACK_TOKEN_OP_ACCOUNT})}${SLACK_TOKEN_OP_REF:-SLACK_USER_TOKEN env}"
 }
 
 # ---- dispatch ---------------------------------------------------------------

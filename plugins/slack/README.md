@@ -10,7 +10,7 @@ Slack from the terminal, exposed to Claude as three skills that stay deliberatel
 
 They use different credentials on purpose, so a leak of any one is bounded — the read token can't write, the webhook URL can't read, and the listen bot sees only channels it was invited to.
 
-All three need `curl` and `jq` on `PATH` (`listen-slack` also `flock` or `perl`, which macOS ships), and all three optionally read their credential from 1Password via the `op` CLI instead of an env var.
+All three need `curl` and `jq` on `PATH` (`listen-slack` also `flock` or `perl`, which macOS ships), and all three optionally read their credential from 1Password via the `op` CLI instead of an env var, each with an `…_OP_ACCOUNT…` variable naming the 1Password account when several are signed in.
 
 ---
 
@@ -55,7 +55,7 @@ Slack's Web API needs a token tied to an app. A **user token** (not a bot token)
    - `export SLACK_USER_TOKEN=xoxp-…` in your shell profile, **or**
    - put it in 1Password and point the skill at it:
      `export SLACK_TOKEN_OP_REF="op://Employee/Slack read-only/token"`
-     (the script resolves it via `op read` at call time, so the token never sits in your environment).
+     (the script resolves it via `op read` at call time, so the token never sits in your environment). Signed in to more than one 1Password account? Also set `SLACK_TOKEN_OP_ACCOUNT` to the account that holds the ref (passed as `op read --account`), or `OP_ACCOUNT`, which `op` reads itself.
 
 > If you later add a scope, you must click **Reinstall** — Slack does not grant new scopes to an existing token automatically.
 
@@ -108,7 +108,7 @@ The cost of that smallness is that the destination is fixed. `channel`, `usernam
 
 5. **Store it under a name that says what the notifications are for.** Either:
    - `export SLACK_WEBHOOK_URL_AGENT_NOTIFICATIONS=https://hooks.slack.com/services/…`, **or**
-   - `export SLACK_WEBHOOK_OP_REF_AGENT_NOTIFICATIONS="op://Employee/Slack notify/agent-notifications"` (resolved via `op read` at call time).
+   - `export SLACK_WEBHOOK_OP_REF_AGENT_NOTIFICATIONS="op://Employee/Slack notify/agent-notifications"` (resolved via `op read` at call time; with several 1Password accounts signed in, also set `SLACK_WEBHOOK_OP_ACCOUNT_AGENT_NOTIFICATIONS` to the account that holds it, or `OP_ACCOUNT`).
 
    Name it for the role the notifications play, not the channel behind it: a webhook URL reveals nothing about where it posts, and the channel can be re-pointed while the role stays put. `--to agent-notifications` reads `SLACK_WEBHOOK_URL_AGENT_NOTIFICATIONS` — uppercased, with `-` and `.` becoming `_`. The unsuffixed `SLACK_WEBHOOK_URL` works as a default when there is only one webhook, but it tells the next reader nothing.
 

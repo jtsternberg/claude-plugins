@@ -116,6 +116,48 @@ else
   fail "--to does NOT silently fall back to the default webhook (status $STATUS: $OUT)"
 fi
 
+# ---- 1Password refs ---------------------------------------------------------
+# The op stub records its argv and prints the fake URL, so the exact `op read`
+# invocation — in particular whether --account is passed — can be asserted.
+cat > "$STUB_DIR/op" <<STUB
+#!/usr/bin/env bash
+printf '%s\n' "\$*" > "\$STUB_SANDBOX/op-argv"
+printf '%s\n' "$FAKE_URL"
+STUB
+chmod +x "$STUB_DIR/op"
+
+run_stubbed env SLACK_WEBHOOK_OP_REF_ALERTS='op://vault/item/field' SLACK_WEBHOOK_OP_ACCOUNT_ALERTS=ACCT123 \
+  bash "$NOTIFY" --to alerts --check
+if [[ $STATUS -eq 0 ]] && [[ "$(cat "$SANDBOX/op-argv")" == "read --account ACCT123 op://vault/item/field" ]] \
+   && grep -q "account ACCT123" <<<"$OUT"; then
+  pass "a --to op ref is read with that name's --account when one is set"
+else
+  fail "a --to op ref is read with that name's --account when one is set (status $STATUS: $OUT / $(cat "$SANDBOX/op-argv" 2>/dev/null))"
+fi
+
+run_stubbed env SLACK_WEBHOOK_OP_REF='op://vault/item/field' SLACK_WEBHOOK_OP_ACCOUNT=ACCT9 bash "$NOTIFY" --check
+if [[ $STATUS -eq 0 ]] && [[ "$(cat "$SANDBOX/op-argv")" == "read --account ACCT9 op://vault/item/field" ]]; then
+  pass "the default op ref uses the unsuffixed SLACK_WEBHOOK_OP_ACCOUNT"
+else
+  fail "the default op ref uses the unsuffixed SLACK_WEBHOOK_OP_ACCOUNT (status $STATUS: $OUT)"
+fi
+
+run_stubbed env SLACK_WEBHOOK_OP_REF_ALERTS='op://vault/item/field' SLACK_WEBHOOK_OP_ACCOUNT=ACCT9 bash "$NOTIFY" --to alerts --check
+if [[ $STATUS -eq 0 ]] && [[ "$(cat "$SANDBOX/op-argv")" == "read op://vault/item/field" ]]; then
+  pass "without the name's account var the op ref is read plainly (op honours OP_ACCOUNT itself)"
+else
+  fail "without the name's account var the op ref is read plainly (status $STATUS: $OUT / $(cat "$SANDBOX/op-argv" 2>/dev/null))"
+fi
+
+printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB_DIR/op"
+run_stubbed env SLACK_WEBHOOK_OP_REF_ALERTS='op://vault/item/field' bash "$NOTIFY" --to alerts --check
+if [[ $STATUS -ne 0 ]] && grep -q "SLACK_WEBHOOK_OP_ACCOUNT_ALERTS" <<<"$OUT"; then
+  pass "a failed op read names the account variable to set"
+else
+  fail "a failed op read names the account variable to set (status $STATUS: $OUT)"
+fi
+rm -f "$STUB_DIR/op" "$SANDBOX/op-argv"
+
 # ---- payload construction (--dry-run makes no network call) -----------------
 
 OUT="$(SLACK_WEBHOOK_URL="$FAKE_URL" bash "$NOTIFY" --dry-run 'plain text' 2>&1)"; STATUS=$?

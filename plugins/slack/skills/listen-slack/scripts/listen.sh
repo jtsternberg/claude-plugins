@@ -87,6 +87,9 @@ OWN_PIDFILE=0
 
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
+# shellcheck source=../../../scripts/op-read.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/op-read.sh"
+
 usage() { awk 'NR>2 && /^# =+$/{exit} NR>2{sub(/^# ?/,""); print}' "${BASH_SOURCE[0]}"; }
 
 # ---- argument parsing -------------------------------------------------------
@@ -142,14 +145,8 @@ CHANNEL_VAR="SLACK_LISTEN_CHANNEL_$SUFFIX"
 resolve_token() {
 	[[ -n "$TOKEN" ]] && return 0
 	if [[ -n "${!REF_VAR:-}" ]]; then
-		command -v op >/dev/null 2>&1 || die "$REF_VAR is set but the 1Password CLI (op) is not installed."
-		# With several 1Password accounts signed in, a ref only resolves against
-		# the account that holds it; op itself also honours OP_ACCOUNT.
-		local account_args=()
-		[[ -n "${!ACCOUNT_VAR:-}" ]] && account_args=(--account "${!ACCOUNT_VAR}")
-		TOKEN="$(op read ${account_args[@]+"${account_args[@]}"} "${!REF_VAR}")" \
-			|| die "Failed to read the token from 1Password ref: ${!REF_VAR}. With several 1Password accounts, set $ACCOUNT_VAR (or OP_ACCOUNT) to the account that holds it."
-		TOKEN_SOURCE="$REF_VAR (1Password${account_args[1]:+, account ${account_args[1]}})"
+		TOKEN="$(slack_op_read "$REF_VAR" "$ACCOUNT_VAR" token)" || exit 1
+		TOKEN_SOURCE="$(slack_op_source "$REF_VAR" "$ACCOUNT_VAR")"
 	elif [[ -n "${!TOKEN_VAR:-}" ]]; then
 		TOKEN="${!TOKEN_VAR}"
 		TOKEN_SOURCE="$TOKEN_VAR"
