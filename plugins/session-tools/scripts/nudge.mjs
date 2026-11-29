@@ -23,6 +23,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 
 const PREFS = path.join(os.homedir(), '.claude', 'sessions-catch-up.prefs.json');
 const KINDS = new Set(['hotline', 'handoff', 'wrapper']);
@@ -94,4 +95,8 @@ function main() {
 	process.exit(1);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main();
+// By realpath on both sides: the URL is node's resolved, percent-encoded path and
+// argv[1] the path as typed, so a symlinked plugin dir, a relative invocation or
+// a space in the path would otherwise skip main() silently.
+const realpathOr = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+if (process.argv[1] && realpathOr(process.argv[1]) === realpathOr(fileURLToPath(import.meta.url))) main();

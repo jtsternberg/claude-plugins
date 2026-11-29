@@ -104,8 +104,12 @@ export function readConnections(sessionsDir, options = {}) {
   return records;
 }
 
-const invokedDirectly = process.argv[1]
-  && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+// By realpath on both sides: node resolves symlinks for the main module's URL but
+// argv[1] keeps the path as typed, so a symlinked install (or macOS's /var →
+// /private/var) would otherwise print nothing, silently.
+const realpathOr = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+const invokedDirectly = Boolean(process.argv[1])
+  && realpathOr(process.argv[1]) === realpathOr(fileURLToPath(import.meta.url));
 
 if (invokedDirectly) {
   // --call-dirs (call-status.sh's own use): "<last_call_dir>\t<record JSON>" per

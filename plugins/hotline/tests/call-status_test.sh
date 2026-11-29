@@ -418,9 +418,7 @@ fi
 
 # A reader that crashes once must not be cached as "nothing new". A copy of the
 # plugin whose reader exits 1 while a flag file exists, then reads normally.
-# Physical path: the registry reader runs its CLI only when argv[1] matches its
-# own realpath, and macOS's TMPDIR sits behind the /var → /private/var symlink.
-CP="$SANDBOX/crash-plugin"; mkdir -p "$CP"; CP=$(cd "$CP" && pwd -P)
+CP="$SANDBOX/crash-plugin"; mkdir -p "$CP"
 cp -R "$SCRIPT_DIR/../scripts" "$SCRIPT_DIR/../skills" "$CP/"
 CRASH_FLAG="$SANDBOX/crash-once"
 perl -0pi -e 's/(\n\[\[ "\$\{BASH_SOURCE\[0\]\}" == "\$0" \]\] \|\| return 0\n)/$1\[\[ -e "\$YSK_TEST_CRASH" \]\] && { rm -f "\$YSK_TEST_CRASH"; exit 1; }\n/' "$CP/scripts/you-should-know.sh"
@@ -440,6 +438,19 @@ if [[ ! -e "$CRASH_FLAG" ]] && ! jq -e 'has("you_should_know")' <<<"$XOUT1" >/de
   pass "a reader that crashed is not cached: the next poll shows the note"
 else
   fail "a reader that crashed is not cached (err=$(cat "$SANDBOX/crash.err") flag=$([[ -e "$CRASH_FLAG" ]] && echo left) first=$XOUT1 second=$XOUT2)"
+fi
+
+# ---- case: the registry reader through a symlinked plugin dir ---------------
+# An installed plugin can sit behind a symlink (and macOS's TMPDIR behind /var →
+# /private/var); the reader's "run as CLI" check must still fire there.
+LINKED="$SANDBOX/linked-plugin"
+ln -s "$(cd "$SCRIPT_DIR/.." && pwd)" "$LINKED"
+LOUT=$(HOTLINE_SESSIONS_DIR="$YREG" node "$LINKED/scripts/call-registry.mjs" 2>&1)
+if [[ -n "$LOUT" && "$LOUT" == "$(plain_ysk)" ]] \
+   && [[ -n "$(HOME="$YH" HOTLINE_SESSIONS_DIR="$YREG" bash "$LINKED/skills/call-status/scripts/call-status.sh" 2>/dev/null)" ]]; then
+  pass "the registry reader and call-status print through a symlinked plugin dir"
+else
+  fail "the registry reader and call-status print through a symlinked plugin dir (out=$LOUT)"
 fi
 
 # ---- case: a large registry costs nothing per unseeded record ----------------
