@@ -207,7 +207,7 @@ def ysk_collect(sender_id):
     cursor = ysk_cursor(cursor_file)
     since = cursor or 0
     env = {**os.environ, 'HOME': str(HOME)}
-    deadline = time.monotonic() + float(os.getenv('HOTLINE_YSK_SEND_TIMEOUT') or 5)
+    deadline = time.monotonic() + ysk_send_timeout()
     cmd = ['bash', str(YSK_READER), '--session', sender_id, '--since', str(since), '--config-dir', str(config)]
     if cwd:
         tp = ysk_run(['bash', str(SCRIPTS / 'transcript-path.sh'), '--cwd', cwd, '--session', sender_id], {**env, 'HOTLINE_CLAUDE_CONFIG_DIR': str(config)}, deadline)
@@ -258,6 +258,24 @@ def ysk_collect(sender_id):
     if isinstance(broken, str):
         lines.append(f'Sender-side note relay: {one_line(broken)}')
     return '\n\n' + '\n'.join(lines), (max(n['shownAt'] for n in notes) if notes else None)
+
+_YSK_TIMEOUT_WARNED = False
+
+def ysk_send_timeout():
+    # A 0, negative or non-numeric value would time out every read and carry
+    # nothing, so it falls back to the default, said once (as the reader does).
+    global _YSK_TIMEOUT_WARNED
+    raw = os.getenv('HOTLINE_YSK_SEND_TIMEOUT')
+    if raw is None or raw == '':
+        return 5.0
+    try: value = float(raw)
+    except ValueError: value = 0
+    if value > 0 and value != float('inf'):
+        return value
+    if not _YSK_TIMEOUT_WARNED:
+        _YSK_TIMEOUT_WARNED = True
+        sys.stderr.write(f"send: HOTLINE_YSK_SEND_TIMEOUT='{raw}' is not a positive number of seconds; using 5\n")
+    return 5.0
 
 def ysk_max_age_ms():
     try: hours = float(os.getenv('HOTLINE_YSK_MAX_AGE_HOURS') or 6)

@@ -363,6 +363,21 @@ class SenderNotesTests(unittest.TestCase):
                  86_399_999: '23h', 86_400_000: '1d', 3 * 86_400_000: '3d', -5000: '0s'}
         self.assertEqual({ago: send.ysk_age(now - ago, now) for ago in cases}, cases)
 
+    def test_non_positive_send_timeout_falls_back_to_default_once(self):
+        import io
+        from contextlib import redirect_stderr
+        self.offer(self.AT); self.set_cursor(self.OLD)
+        for bad in ('0', '-1', 'abc'):
+            with self.subTest(bad=bad):
+                self.set_cursor(self.OLD)
+                err = io.StringIO()
+                with patch.object(send, '_YSK_TIMEOUT_WARNED', False), patch.dict(os.environ, {'HOTLINE_YSK_SEND_TIMEOUT': bad}), redirect_stderr(err):
+                    content, status, _ = self.send()
+                    self.assertEqual(send.ysk_send_timeout(), 5.0)
+                self.assertEqual(status, 'delivered')
+                self.assertIn('Heads up (3h ago): the migration order check will fail', content)
+                self.assertEqual(err.getvalue().count(f"HOTLINE_YSK_SEND_TIMEOUT='{bad}' is not a positive number of seconds; using 5"), 1)
+
     def test_broken_store_appends_one_line(self):
         self.offer(self.AT, kind='brand-new-kind'); self.set_cursor(self.OLD)
         content, _, nonce = self.send()
