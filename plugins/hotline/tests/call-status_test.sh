@@ -416,6 +416,32 @@ else
   fail "an evicted callee in a full store (stale=$FULL_STALE fresh=$FULL_FRESH spawns=$CSPAWNS out=$COUT)"
 fi
 
+# A reader that crashes once must not be cached as "nothing new". A copy of the
+# plugin whose reader exits 1 while a flag file exists, then reads normally.
+# Physical path: the registry reader runs its CLI only when argv[1] matches its
+# own realpath, and macOS's TMPDIR sits behind the /var → /private/var symlink.
+CP="$SANDBOX/crash-plugin"; mkdir -p "$CP"; CP=$(cd "$CP" && pwd -P)
+cp -R "$SCRIPT_DIR/../scripts" "$SCRIPT_DIR/../skills" "$CP/"
+CRASH_FLAG="$SANDBOX/crash-once"
+perl -0pi -e 's/(\n\[\[ "\$\{BASH_SOURCE\[0\]\}" == "\$0" \]\] \|\| return 0\n)/$1\[\[ -e "\$YSK_TEST_CRASH" \]\] && { rm -f "\$YSK_TEST_CRASH"; exit 1; }\n/' "$CP/scripts/you-should-know.sh"
+grep -q YSK_TEST_CRASH "$CP/scripts/you-should-know.sh" || echo "  (setup: the crash was not wired into the reader)"
+XH="$SANDBOX/crash-home"; mkdir -p "$XH/.claude/plugins/store"; XREG="$SANDBOX/crash-sessions"; mkdir -p "$XREG"
+XCD="$SANDBOX/crash-call"; mkdir -p "$XCD"; XSID="dddddddd-0000-4000-8000-000000000001"
+printf '%s\n' "$((CNOW - 60000))" > "$XCD/you_should_know_since.txt"
+jq -nc --arg s "$XSID" --argjson at "$((CNOW - 1000))" '{looksToSkip:0, typedPastInARow:0,
+  sessions:[{id:$s, view:{kind:"offer", line:"after the crash", explanation:"", shownAt:$at}}]}' > "$XH/.claude/plugins/store/cc-plugin-you-should-know_builtin-a.json"
+jq -nc --arg cd "$XCD" --arg s "$XSID" '{caller_session_id:"caller-crash", connections:{"/tmp/crash":{session_id:$s, mode:"work_order", last_call_dir:$cd}}}' > "$XREG/caller-crash.json"
+crash_poll() { env -u CLAUDE_CONFIG_DIR -u HOTLINE_CLAUDE_CONFIG_DIR -u HOTLINE_CLAUDE_CONFIG_DIRS -u AGENT_CLAUDE_CONFIG_DIRS \
+  YSK_TEST_CRASH="$CRASH_FLAG" HOME="$XH" HOTLINE_SESSIONS_DIR="$XREG" bash "$CP/skills/call-status/scripts/call-status.sh" 2>>"$SANDBOX/crash.err"; }
+touch "$CRASH_FLAG"
+XOUT1=$(crash_poll); XOUT2=$(crash_poll)
+if [[ ! -e "$CRASH_FLAG" ]] && ! jq -e 'has("you_should_know")' <<<"$XOUT1" >/dev/null \
+      && [[ "$(jq -c '[.you_should_know[].line]' <<<"$XOUT2" 2>/dev/null)" == '["after the crash"]' ]]; then
+  pass "a reader that crashed is not cached: the next poll shows the note"
+else
+  fail "a reader that crashed is not cached (err=$(cat "$SANDBOX/crash.err") flag=$([[ -e "$CRASH_FLAG" ]] && echo left) first=$XOUT1 second=$XOUT2)"
+fi
+
 # ---- case: a large registry costs nothing per unseeded record ----------------
 # A real registry holds thousands of connections, almost none with a seeded call
 # dir. Counted through a PATH stub: those records must not spawn jq at all.

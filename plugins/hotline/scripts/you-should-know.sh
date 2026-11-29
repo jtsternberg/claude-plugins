@@ -104,8 +104,18 @@ _ysk_lock() { # <lock-dir> → 0 when held
 # or a follow-up's delivery. Past it the read's whole process group is killed —
 # the reader's jq children would otherwise keep the output pipe open — and the
 # run counts as having read nothing. Nothing is collected or marked shown, so the
-# note stays in the store for the next contact.
+# note stays in the store for the next contact. A read that failed any other way
+# (the reader exited non-zero or printed no {notes,broken} object) is just as
+# blind and returns YSK_READ_FAILED, so no caller mistakes it for "nothing new".
 YSK_TIMED_OUT=124
+YSK_READ_FAILED=125
+# Checked once, when this file is sourced: a 0, negative or non-numeric value would
+# time out every read and relay nothing, so it falls back to the default instead.
+YSK_READ_TIMEOUT="${HOTLINE_YSK_READ_TIMEOUT:-5}"
+if ! [[ "$YSK_READ_TIMEOUT" =~ ^[0-9]*\.?[0-9]+$ && "$YSK_READ_TIMEOUT" =~ [1-9] ]]; then
+  echo "you-should-know: HOTLINE_YSK_READ_TIMEOUT='$YSK_READ_TIMEOUT' is not a positive number of seconds; using 5" >&2
+  YSK_READ_TIMEOUT=5
+fi
 _ysk_read() { # <cwd> <reader args...>
   local cwd="$1" tp
   shift
@@ -116,8 +126,7 @@ _ysk_read() { # <cwd> <reader args...>
   bash "${BASH_SOURCE[0]}" "$@" 2>/dev/null
 }
 _ysk_bounded() { # <cmd...> → its stdout; exits YSK_TIMED_OUT when killed at the deadline
-  local secs="${HOTLINE_YSK_READ_TIMEOUT:-5}"
-  [[ "$secs" =~ ^[0-9]*\.?[0-9]+$ ]] || secs=5
+  local secs="$YSK_READ_TIMEOUT"
   # set -m, in this subshell only, puts each background job in its own process
   # group, so one kill reaches every child.
   (
@@ -134,7 +143,8 @@ _ysk_bounded() { # <cmd...> → its stdout; exits YSK_TIMED_OUT when killed at t
 # Prints {"notes":[every note collected for this call],"broken":…}; prints
 # nothing for a call this does not apply to (Codex, remote, or a call dir dialed
 # before seeds existed). Never fails its caller, except that a read that overran
-# prints the collected notes alone and returns YSK_TIMED_OUT.
+# or failed prints the collected notes alone and returns YSK_TIMED_OUT or
+# YSK_READ_FAILED.
 ysk_relay() { # <call-dir> <callee-session-id>
   local d="$1" sid="$2" since kind cwd out args=() f lock broken rc=0
   [[ -n "$sid" && -s "$d/$YSK_MARK_FILE" ]] || return 0
@@ -147,8 +157,11 @@ ysk_relay() { # <call-dir> <callee-session-id>
   [[ "$(tr -d "[:space:]" 2>/dev/null < "$d/transport.txt")" == headless ]] && args+=(--headless)
   cwd=$(cat "$d/cwd.txt" 2>/dev/null)
   out=$(_ysk_bounded _ysk_read "$cwd" "${args[@]}") || { rc=$?; out=""; }
-  (( rc == YSK_TIMED_OUT )) || rc=0
-  jq -e 'type == "object" and (.notes | type == "array")' <<<"$out" >/dev/null 2>&1 || out='{"notes":[],"broken":null}'
+  (( rc == 0 || rc == YSK_TIMED_OUT )) || rc=$YSK_READ_FAILED
+  if ! jq -e 'type == "object" and (.notes | type == "array") and has("broken")' <<<"$out" >/dev/null 2>&1; then
+    out='{"notes":[],"broken":null}'
+    (( rc == YSK_TIMED_OUT )) || rc=$YSK_READ_FAILED
+  fi
   f="$d/$YSK_NOTES_FILE" lock="$d/you_should_know.lock"
   if jq -e '.notes | length > 0' <<<"$out" >/dev/null && _ysk_lock "$lock"; then
     # Rewritten whole through a rename, never appended: a run killed mid-append

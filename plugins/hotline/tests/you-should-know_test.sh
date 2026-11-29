@@ -333,7 +333,7 @@ P=$(slow_plugin 30)
 h=$(new_home); CD=$(mk_call "$h"); store "$h" a "$(offer "$SID" $((NOW_MS + 10)) "skipped read")"
 printf '%s\n' "$(jq -nc --argjson at $((NOW_MS + 5)) '{tag:"Heads up", line:"earlier", explanation:"", shownAt:$at}')" > "$CD/you_should_know.jsonl"
 S0=$(date +%s)
-OUT=$(source "$P/scripts/you-should-know.sh"; HOME="$h" HOTLINE_YSK_READ_TIMEOUT=0.3 ysk_relay "$CD" "$SID"); RC=$?
+OUT=$(export HOTLINE_YSK_READ_TIMEOUT=0.3; source "$P/scripts/you-should-know.sh"; HOME="$h" ysk_relay "$CD" "$SID"); RC=$?
 EL=$(( $(date +%s) - S0 ))
 [[ $RC -eq 124 && $EL -le 3 && "$(jq -c '[.notes[].line]' <<<"$OUT")" == '["earlier"]' \
    && "$(wc -l < "$CD/you_should_know.jsonl" | tr -d ' ')" == 1 ]] && ! kill -0 "$(cat "$P/child.pid")" 2>/dev/null
@@ -362,6 +362,18 @@ h=$(new_home); CD=$(mk_call "$h"); store "$h" a "$(offer "$SID" $((NOW_MS + 10))
 OUT=$(source "$P/scripts/you-should-know.sh"; unset HOTLINE_YSK_READ_TIMEOUT; HOME="$h" ysk_relay "$CD" "$SID"); RC=$?
 [[ $RC -eq 0 && "$(jq -r '.notes[0].line' <<<"$OUT")" == "slow but in time" ]]
 check "the default deadline lets a 0.5s read finish" $? "rc=$RC out=$OUT"
+
+# A timeout that would kill every read falls back to the default, said once.
+ok=0
+for bad in 0 0.0 -1 abc; do
+  h=$(new_home); CD=$(mk_call "$h"); store "$h" a "$(offer "$SID" $((NOW_MS + 10)) "read anyway")"
+  OUT=$(export HOTLINE_YSK_READ_TIMEOUT="$bad"; source "$READER" 2>"$T/timeout.err"
+        HOME="$h" ysk_relay "$CD" "$SID" 2>>"$T/timeout.err"; HOME="$h" ysk_relay "$CD" "$SID" 2>>"$T/timeout.err"); RC=$?
+  [[ $RC -eq 0 && "$(jq -sc '[.[].notes[0].line]' <<<"$OUT")" == '["read anyway","read anyway"]' \
+     && "$(grep -c "HOTLINE_YSK_READ_TIMEOUT='$bad' is not a positive number of seconds; using 5" "$T/timeout.err")" == 1 ]] \
+    || { ok=1; fail "HOTLINE_YSK_READ_TIMEOUT=$bad → default 5s, one stderr line" "rc=$RC out=$OUT err=$(cat "$T/timeout.err")"; }
+done
+[[ $ok -eq 0 ]] && pass "a 0, negative or non-numeric HOTLINE_YSK_READ_TIMEOUT falls back to 5s and says so once"
 
 echo "concurrency:"
 h=$(new_home); CD=$(mk_call "$h"); store "$h" a "$(offer "$SID" $((NOW_MS + 10)) "only one")"

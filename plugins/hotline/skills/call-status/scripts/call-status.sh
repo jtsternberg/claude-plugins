@@ -108,8 +108,9 @@ ysk_late_cached() { # <call-dir> <sid> → ysk_late's output
     printf '%s' "$cached"
     return 0
   fi
-  # A read that overran its bound still prints the collected, unshown notes, but
-  # read nothing, so it is not cached.
+  # A read that overran its bound or failed still prints the collected, unshown
+  # notes, but read nothing, so it is not cached: a cached blind read would hide
+  # the store's note until the entry or the dir changed.
   out=$(HOTLINE_YSK_LOCK_TRIES=3 ysk_late "$d" "$sid" 2>/dev/null) || rc=$?
   printf '%s' "$out"
   [[ -n "$world" && $rc -eq 0 ]] || return 0
