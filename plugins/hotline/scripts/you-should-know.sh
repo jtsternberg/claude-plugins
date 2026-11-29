@@ -52,6 +52,8 @@
 
 YSK_KNOWN_KINDS='["offer","asked","making","ready","explaining","explained","off","failed"]'
 YSK_MARK_FILE=you_should_know_since.txt
+# The mod's session cap (Co=32 in the bundle).
+STORE_SESSION_CAP=32
 
 # A call dir's seed: notes shown at or before it are not relayed. Written once at
 # dial time and never moved, so a resumed or adopted session's older notes never
@@ -213,6 +215,71 @@ ysk_late() { # <call-dir> <callee-session-id>
   return "$rc"
 }
 
+# ysk_late's answer for a call dir is a function of ysk_key_world + ysk_key_dir,
+# so a poller (call-status) can reuse its last answer while both hold. Both use
+# builtins where they can: they run for every seeded dir on every poll.
+#
+# The world: the seed, the callee's OWN store entry — not the store file's mtime,
+# which every session on the account moves — and, only when the store has no
+# entry for the callee (the canary's case), the store's mtime and size and the
+# transcript's. Exits non-zero when a store file does not parse.
+ysk_key_world() { # <call-dir> <callee-session-id>
+  local d="$1" sid="$2" cfg="" seed="" cwd="" dir f files=() key entry="" tp tm sm grace
+  { read -r cfg < "$d/claude_config_dir.txt"; } 2>/dev/null
+  { read -r seed < "$d/$YSK_MARK_FILE"; } 2>/dev/null
+  for dir in ${cfg:+"$cfg/plugins/store"} "$HOME/.claude/plugins/store"; do
+    for f in "$dir"/cc-plugin-you-should-know_builtin-*.json; do
+      [[ -f "$f" ]] && files+=("$f")
+    done
+    (( ${#files[@]} )) && break
+  done
+  # The reader takes the newest parseable file, so with several, their order counts.
+  if (( ${#files[@]} > 1 )); then
+    files=()
+    while IFS= read -r f; do files+=("$f"); done < <(ls -t "$dir"/cc-plugin-you-should-know_builtin-*.json 2>/dev/null)
+  fi
+  key="seed=$seed files=${#files[@]}"
+  # With no entry, what the canary reads instead: a store under the cap gives its
+  # size and back-off; a full one, only whether it is full.
+  if (( ${#files[@]} )); then
+    entry=$(jq -c --arg s "$sid" --argjson cap "$STORE_SESSION_CAP" '
+      ([.sessions[]? | select(type == "object" and .id == $s)] | last) as $e
+      | [input_filename, $e] + if $e != null then []
+        elif (.sessions | length?) >= $cap then ["full"]
+        else [(.sessions | length?), .typedPastInARow, .looksToSkip] end' "${files[@]}" 2>/dev/null) || return 1
+    key+=" ${entry//$'\n'/ }"
+  fi
+  if (( ${#files[@]} == 0 )) || [[ "${entry%%$'\n'*}" == *'",null'* ]]; then
+    { read -r cwd < "$d/cwd.txt"; } 2>/dev/null
+    tp=$(bash "${BASH_SOURCE[0]%/*}/transcript-path.sh" --cwd "$cwd" --session "$sid" 2>/dev/null) || tp=""
+    tm=$(stat -c '%Y %s' "$tp" 2>/dev/null || stat -f '%m %z' "$tp" 2>/dev/null)
+    key+=" transcript=$tm"
+    # A full store is the canary's only when it was last written more than the
+    # grace before the callee's first check opportunity — which is no later than
+    # the transcript's mtime. A store written since then reads quiet for good, so
+    # its later writes (any session's) need not re-read this dir; nor do they with
+    # no transcript, which has no opportunity at all.
+    if [[ -n "$tm" && "${entry%%$'\n'*}" == *'",null,"full"]' ]]; then
+      sm=$(stat -c '%Y' "${files[0]}" 2>/dev/null || stat -f '%m' "${files[0]}" 2>/dev/null)
+      grace="${HOTLINE_YSK_CANARY_GRACE:-120}"; [[ "$grace" =~ ^[0-9]+$ ]] || grace=120
+      if [[ "$sm" =~ ^[0-9]+$ && "${tm%% *}" =~ ^[0-9]+$ ]] && (( sm + grace >= ${tm%% *} )); then
+        key+=" store=fresh"
+      else
+        key+=" store=$sm grace=$grace"
+      fi
+    fi
+  fi
+  printf '%s\n' "$key"
+}
+# The call dir's side: its collected and shown files and the settings toggle, by
+# content.
+ysk_key_dir() { # <call-dir>
+  local d="$1" cfg="" sums
+  { read -r cfg < "$d/claude_config_dir.txt"; } 2>/dev/null
+  sums=$(cksum "${cfg:-$HOME/.claude}/settings.json" "$d/$YSK_NOTES_FILE" "$d/$YSK_SHOWN_FILE" 2>/dev/null)
+  printf 'dir: %s\n' "${sums//$'\n'/ }"
+}
+
 # The collected notes, one per line, skipping any line that does not parse.
 _ysk_collected() { # <notes-file>
   [[ -s "$1" ]] || return 0
@@ -238,8 +305,6 @@ done
 [[ "$SINCE" =~ ^[0-9]+$ ]] || { echo "you-should-know: --since must be epoch ms" >&2; exit 2; }
 # More than the mod's largest back-off (looksToSkip caps at 16).
 CANARY_MAX_SKIP_PLUS_ONE=17
-# The mod's session cap (Co=32 in the bundle).
-STORE_SESSION_CAP=32
 CANARY_GRACE="${HOTLINE_YSK_CANARY_GRACE:-120}"
 [[ "$CANARY_GRACE" =~ ^[0-9]+$ ]] || CANARY_GRACE=120
 

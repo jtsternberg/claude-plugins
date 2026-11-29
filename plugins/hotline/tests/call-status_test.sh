@@ -310,6 +310,112 @@ else
   fail "a Codex callee is never read: output byte-identical (out=$YOUT)"
 fi
 
+# ---- case: seeded dirs reuse their last answer while nothing moved -----------
+# A real registry holds dozens of seeded Claude dirs, most idle; each poll used to
+# run the full reader per dir. Counted through a jq PATH stub: an unchanged poll
+# spends one jq per dir (its store-entry key), plus one merge per record with notes.
+CREG="$SANDBOX/cache-sessions"; mkdir -p "$CREG"
+CH="$SANDBOX/cache-home"; mkdir -p "$CH/.claude/plugins/store"
+CSTORE="$CH/.claude/plugins/store/cc-plugin-you-should-know_builtin-a.json"
+CNOW=$(( $(date +%s) * 1000 ))
+cstore_sessions='[]' cconns='{}'
+for i in 1 2 3 4 5; do
+  csid="cccccccc-0000-4000-8000-00000000000$i"; ccd="$SANDBOX/cache-call-$i"; mkdir -p "$ccd"
+  printf '%s\n' "$((CNOW - 60000))" > "$ccd/you_should_know_since.txt"
+  if [[ $i == 1 ]]; then view='{"kind":"offer","line":"note one","explanation":"","shownAt":'$((CNOW - 1000))'}'
+  else view='{"kind":"explained"}'; fi
+  cstore_sessions=$(jq -c --arg s "$csid" --argjson v "$view" '. + [{id:$s, view:$v}]' <<<"$cstore_sessions")
+  cconns=$(jq -c --arg t "/tmp/cache-$i" --arg s "$csid" --arg cd "$ccd" '. + {($t): {session_id:$s, mode:"work_order", last_call_dir:$cd}}' <<<"$cconns")
+done
+jq -nc --argjson s "$cstore_sessions" '{looksToSkip:0, typedPastInARow:0, sessions:$s}' > "$CSTORE"
+jq -nc --argjson c "$cconns" '{caller_session_id:"caller-cache", connections:$c}' > "$CREG/caller-cache.json"
+cache_poll() {
+  : > "$SANDBOX/jq-spawns"
+  COUT=$(env -u CLAUDE_CONFIG_DIR -u HOTLINE_CLAUDE_CONFIG_DIR -u HOTLINE_CLAUDE_CONFIG_DIRS -u AGENT_CLAUDE_CONFIG_DIRS \
+    PATH="$JQ_BIN:$PATH" HOME="$CH" HOTLINE_SESSIONS_DIR="$CREG" bash "$CALL_STATUS" 2>/dev/null)
+  CSPAWNS=$(wc -l < "$SANDBOX/jq-spawns" | tr -d ' ')
+}
+cache_lines() { jq -sc '[.[] | select(has("you_should_know")) | .you_should_know[].line]' <<<"$COUT"; }
+JQ_BIN="$SANDBOX/jq-count"; mkdir -p "$JQ_BIN"
+printf '#!/bin/sh\necho x >> "%s"\nexec "%s" "$@"\n' "$SANDBOX/jq-spawns" "$(command -v jq)" > "$JQ_BIN/jq"; chmod +x "$JQ_BIN/jq"
+
+cache_poll; COLD=$CSPAWNS; COLD_OUT=$COUT
+cache_poll
+if [[ "$COUT" == "$COLD_OUT" && "$(cache_lines)" == '["note one"]' && "$CSPAWNS" -le 6 ]]; then
+  pass "an unchanged poll reuses each dir's answer: same output, $CSPAWNS jq spawns (cold: $COLD)"
+else
+  fail "an unchanged poll reuses each dir's answer (spawns=$CSPAWNS cold=$COLD out=$COUT)"
+fi
+
+# Another session's activity rewrites the shared store file without touching this
+# callee's entry; a change to one callee's entry re-reads that dir only.
+jq -c '.typedPastInARow = 0 | .sessions += [{id:"someone-else", askedTurn:"t"}]' "$CSTORE" > "$CSTORE.tmp" && mv "$CSTORE.tmp" "$CSTORE"
+cache_poll
+OTHER_SPAWNS=$CSPAWNS
+jq -c --argjson at "$CNOW" '(.sessions[] | select(.id | endswith("03")) | .view) = {kind:"offer", line:"note three", explanation:"", shownAt:$at}' \
+  "$CSTORE" > "$CSTORE.tmp" && mv "$CSTORE.tmp" "$CSTORE"
+cache_poll
+if [[ "$OTHER_SPAWNS" -le 6 && "$(cache_lines)" == '["note one","note three"]' ]]; then
+  pass "another session's store write keeps the cache ($OTHER_SPAWNS spawns); this callee's new note shows on the next poll"
+else
+  fail "store writes invalidate per callee entry (other=$OTHER_SPAWNS out=$COUT)"
+fi
+
+# A waiter marking a note shown changes the dir's side of the key.
+jq -nc --argjson at "$((CNOW - 1000))" '{shownAt:$at, line:"note one"}' > "$SANDBOX/cache-call-1/you_should_know_shown.jsonl"
+cache_poll
+if [[ "$(cache_lines)" == '["note three"]' ]]; then
+  pass "a note marked shown since the last poll drops out"
+else
+  fail "a note marked shown since the last poll drops out (out=$COUT)"
+fi
+
+# No entry for the callee: the canary counts check opportunities in its
+# transcript, so transcript growth must invalidate the cached quiet answer.
+NSID="cccccccc-0000-4000-8000-000000000009"; NCD="$SANDBOX/cache-call-9"; mkdir -p "$NCD"
+printf '%s\n' "$((CNOW - 60000))" > "$NCD/you_should_know_since.txt"; echo "/fake/cache-canary" > "$NCD/cwd.txt"
+NTP="$CH/.claude/projects/-fake-cache-canary/$NSID.jsonl"; mkdir -p "$(dirname "$NTP")"
+printf '{"type":"user","message":{"content":"hi"}}\n' > "$NTP"
+jq -c --arg cd "$NCD" --arg s "$NSID" '.connections["/tmp/cache-9"] = {session_id:$s, mode:"work_order", last_call_dir:$cd}' \
+  "$CREG/caller-cache.json" > "$CREG/c.tmp" && mv "$CREG/c.tmp" "$CREG/caller-cache.json"
+cache_poll
+NQUIET=$(jq -sc '[.[] | select(.target == "/tmp/cache-9") | has("you_should_know_broken")]' <<<"$COUT")
+for k in 1 2 3 4 5 6 7; do printf '{"type":"assistant","message":{"id":"m%s"}}\n' "$k" >> "$NTP"; done
+cache_poll
+if [[ "$NQUIET" == '[false]' && "$(jq -r 'select(.target == "/tmp/cache-9") | .you_should_know_broken' <<<"$COUT")" == "maybe the you-should-know relay is broken"* ]]; then
+  pass "with no store entry, a grown transcript re-reads the dir (the canary fires)"
+else
+  fail "with no store entry, a grown transcript re-reads the dir (before=$NQUIET out=$COUT)"
+fi
+
+# A full store with no entry for the callee (evicted): the canary fires only for a
+# store written long before the callee's first check. Once the store is written
+# after that, it reads quiet for good, so later writes by any session keep the
+# cache.
+FSID="cccccccc-0000-4000-8000-000000000008"; FCD="$SANDBOX/cache-call-8"; mkdir -p "$FCD"
+printf '%s\n' "$((CNOW - 60000))" > "$FCD/you_should_know_since.txt"; echo "/fake/cache-full" > "$FCD/cwd.txt"
+FTP="$CH/.claude/projects/-fake-cache-full/$FSID.jsonl"; mkdir -p "$(dirname "$FTP")"
+{ printf '{"type":"user","message":{"content":"hi"}}\n'
+  for k in 1 2 3 4 5 6 7; do printf '{"type":"assistant","timestamp":"%s","message":{"id":"f%s"}}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$k"; done; } > "$FTP"
+rm -rf "$NCD"   # the no-entry case above is done; keep this one's store full and alone
+jq -c --arg cd "$FCD" --arg s "$FSID" 'del(.connections["/tmp/cache-9"]) | .connections["/tmp/cache-8"] = {session_id:$s, mode:"work_order", last_call_dir:$cd}' \
+  "$CREG/caller-cache.json" > "$CREG/c.tmp" && mv "$CREG/c.tmp" "$CREG/caller-cache.json"
+jq -c '.sessions = ([range(0; 32) | {id: "filler-\(.)", askedTurn: "t"}])' "$CSTORE" > "$CSTORE.tmp" && mv "$CSTORE.tmp" "$CSTORE"
+touch -t "$(date -r $(( $(date +%s) - 3600 )) +%Y%m%d%H%M.%S 2>/dev/null || date -d "@$(( $(date +%s) - 3600 ))" +%Y%m%d%H%M.%S)" "$CSTORE"
+cache_poll
+FULL_STALE=$(jq -r 'select(.target == "/tmp/cache-8") | .you_should_know_broken // "none"' <<<"$COUT")
+jq -c '.sessions[0].askedTurn = "u"' "$CSTORE" > "$CSTORE.tmp" && mv "$CSTORE.tmp" "$CSTORE"
+cache_poll
+FULL_FRESH=$(jq -r 'select(.target == "/tmp/cache-8") | .you_should_know_broken // "none"' <<<"$COUT")
+jq -c '.sessions[1].askedTurn = "v"' "$CSTORE" > "$CSTORE.tmp" && mv "$CSTORE.tmp" "$CSTORE"
+cache_poll
+if [[ "$FULL_STALE" == *"was last written"* && "$FULL_FRESH" == none \
+      && "$(jq -r 'select(.target == "/tmp/cache-8") | .you_should_know_broken // "none"' <<<"$COUT")" == none && "$CSPAWNS" -le 7 ]]; then
+  pass "an evicted callee: stale full store → canary; written since → quiet, and later writes keep the cache ($CSPAWNS spawns)"
+else
+  fail "an evicted callee in a full store (stale=$FULL_STALE fresh=$FULL_FRESH spawns=$CSPAWNS out=$COUT)"
+fi
+
 # ---- case: a large registry costs nothing per unseeded record ----------------
 # A real registry holds thousands of connections, almost none with a seeded call
 # dir. Counted through a PATH stub: those records must not spawn jq at all.

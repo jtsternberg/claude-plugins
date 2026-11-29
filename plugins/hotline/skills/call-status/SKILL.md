@@ -10,7 +10,7 @@ allowed-tools: Bash
 
 # Hotline: Call Status
 
-Print the hotline call registry as JSON lines — one object per callee. It reads `~/.agents-hotline/sessions/*.json`, never writes the registry, and starts no switchboard process. The one exception to read-only is the "You should know" relay below: for each local Claude callee it reads the mod's store and the callee's transcript, and collects any new note into that callee's last call dir (`you_should_know.jsonl`) so a note seen once is kept.
+Print the hotline call registry as JSON lines — one object per callee. It reads `~/.agents-hotline/sessions/*.json`, never writes the registry, and starts no switchboard process. The one exception to read-only is the "You should know" relay below: for each local Claude callee it reads the mod's store and the callee's transcript, and collects any new note into that callee's last call dir (`you_should_know.jsonl`) so a note seen once is kept. That dir also keeps the last answer (`you_should_know_status.cache`), reused while the callee's store entry and the dir's note files are unchanged, so a repeat poll costs a few milliseconds per callee instead of a full read.
 
 Use this instead of reading the registry files directly. It shares one reader with the switchboard server, so both interpret legacy entries and optional fields the same way.
 
@@ -68,4 +68,5 @@ bash "$SKILL_DIR/scripts/call-status.sh" --plugin-root "$PLUGIN_ROOT" | jq -s 'g
 - An empty or missing registry prints nothing and exits 0 — no dials have been registered, which is not an error.
 - A malformed registry file is skipped with a stderr warning and every other entry still comes through. Report the warning; don't repair the file.
 - A registry entry is a record of a dial, not proof the callee is still alive. Nothing here probes a session. Ask the transport (cmux, herdr) when liveness matters.
+- Polling: a full read costs ~0.15s per local Claude callee, a cached one ~20-50ms, so poll no tighter than every 30-60s and stop once the calls you care about are done. A note repeats on every poll until a waiter or follow-up dial relays it: pass each one on once, keyed by `shownAt` and `line`.
 - For a live rendering of both sides of a call, use the `switchboard` skill instead.

@@ -87,18 +87,50 @@ fi
 # every poll. The registry reader names a dir only when it holds a seed, so every
 # other record (Codex dirs aside: ysk_late skips those) costs a string split and is
 # passed on byte-for-byte, as is any record with nothing to add.
+#
+# A full read costs ~0.13s per dir and a registry holds dozens of seeded ones,
+# most of them idle, so each dir keeps its last answer in
+# you_should_know_status.cache and reuses it while ysk_key_world and ysk_key_dir
+# still hold. The world key is the one taken BEFORE the read, so a note shown
+# mid-read changes it and the next poll reads again; the dir key is taken after,
+# so this read's own collecting does not force a second read.
 # shellcheck source=../../../scripts/you-should-know.sh
 source "$(dirname "$READER")/you-should-know.sh"
+YSK_STATUS_CACHE=you_should_know_status.cache
+ysk_late_cached() { # <call-dir> <sid> → ysk_late's output
+  local d="$1" sid="$2" world dirk k1 k2 cached out rc=0
+  world=$(ysk_key_world "$d" "$sid") || world=""
+  dirk=$(ysk_key_dir "$d")
+  # Three lines: the two keys, then the answer (one JSON line, or empty).
+  if [[ -n "$world" && -s "$d/$YSK_STATUS_CACHE" ]] \
+     && { IFS= read -r k1; IFS= read -r k2; IFS= read -r cached; } < "$d/$YSK_STATUS_CACHE" 2>/dev/null \
+     && [[ "$k1" == "$world" && "$k2" == "$dirk" ]]; then
+    printf '%s' "$cached"
+    return 0
+  fi
+  # A read that overran its bound still prints the collected, unshown notes, but
+  # read nothing, so it is not cached.
+  out=$(HOTLINE_YSK_LOCK_TRIES=3 ysk_late "$d" "$sid" 2>/dev/null) || rc=$?
+  printf '%s' "$out"
+  [[ -n "$world" && $rc -eq 0 ]] || return 0
+  dirk=$(ysk_key_dir "$d")
+  { printf '%s\n%s\n%s\n' "$world" "$dirk" "$out" > "$d/$YSK_STATUS_CACHE.$$" \
+      && mv -f "$d/$YSK_STATUS_CACHE.$$" "$d/$YSK_STATUS_CACHE"; } 2>/dev/null
+  rm -f "$d/$YSK_STATUS_CACHE.$$" 2>/dev/null
+  return 0
+}
 node "$READER" --call-dirs ${ARGS[@]+"${ARGS[@]}"} | while IFS= read -r raw; do
   dir=${raw%%$'\t'*} line=${raw#*$'\t'}
   if [[ -z "$dir" || ! -d "$dir" ]]; then
     printf '%s\n' "$line"
     continue
   fi
-  sid=$(jq -r '.callee_session_id // empty' <<<"$line" 2>/dev/null)
+  # The reader's own JSON.stringify output, and session ids are plain tokens, so
+  # a match needs no jq.
+  sid=""
+  [[ "$line" =~ \"callee_session_id\":\"([A-Za-z0-9_-]+)\" ]] && sid=${BASH_REMATCH[1]}
   [[ -n "$sid" ]] || sid=$(tr -d '[:space:]' < "$dir/session_id.txt" 2>/dev/null)
-  # A read that overran its bound still prints the collected, unshown notes.
-  ysk=$(HOTLINE_YSK_LOCK_TRIES=3 ysk_late "$dir" "$sid" 2>/dev/null) || true
+  ysk=$(ysk_late_cached "$dir" "$sid")
   if [[ -n "$ysk" ]] \
      && out=$(jq -c --argjson y "$ysk" '. + (if ($y.notes | length) > 0 then {you_should_know: $y.notes} else {} end)
           + (if $y.broken != null then {you_should_know_broken: $y.broken} else {} end)' <<<"$line" 2>/dev/null); then
