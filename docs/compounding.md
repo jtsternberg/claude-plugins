@@ -347,7 +347,11 @@ review/PR time; the `publish-release` runbook runs that scan at ship time.
   them. It also counted notes as relayed by array length, so a note it printed but
   failed to save marked a different, later note as shown. Write every artifact
   first, the completion marker last. Record acknowledgment by key, only for items
-  the consumer could actually see. (claude-plugins-gnnt, jtsternberg/claude-plugins#59)
+  the consumer could actually see. A "new since X" cursor follows the same rule:
+  listen-slack's baseline moved to the agent's own ack and silently dropped a reply
+  sent before it, so a cursor advances only on what was delivered, never on the
+  reader's own writes. (claude-plugins-gnnt, jtsternberg/claude-plugins#59,
+  jtsternberg/claude-plugins#61)
 - **Every Drive v3 file call carries `supportsAllDrives=true`; `files.export` and
   the Docs API do not.** The gws rung of the gws skills omitted it on
   `files.create/get/update`, so shared-drive folders and docs 404'd as "File not
