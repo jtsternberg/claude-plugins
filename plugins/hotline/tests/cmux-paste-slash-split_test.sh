@@ -124,6 +124,10 @@ case "\$1" in
     printf '%s\n%s%s\n%s\n' "$RULE" "$GLYPH" "$NBSP" "$RULE"
     exit 0 ;;
   send-key)
+    # Also: seconds since the socket's last request (the body paste), for the
+    # submit-settle case.
+    perl -MTime::HiRes=stat,time -e 'my @s = stat(shift); printf "%.3f\n", time - \$s[9]' \
+      "$(dirname "$sendkey_log")/sock/requests.log" >> "$sendkey_log.gap" 2>/dev/null
     echo "\$*" >> "$sendkey_log"; exit 0 ;;
   *) exit 0 ;;
 esac
@@ -155,7 +159,7 @@ run_paste() {
   make_cmux "$bin" "$echo_file" "$sendkey"
   write_python3_shim "$bin" "$argvlog"
   sock="$(socket_stub_start "$dir/sock" "$OK_RESPONSES" "$echo_file")"
-  PATH="$bin:$PATH" CMUX_SOCKET_PATH="$sock" \
+  env -u HOTLINE_SUBMIT_SETTLE PATH="$bin:$PATH" CMUX_SOCKET_PATH="$sock" \
     bash "$SCRIPT_UNDER_TEST" --surface "$SURF_UUID" --workspace "$WS_UUID" \
       --payload-file "$payload" --call-id "$call_id" --wait-box 3 2>/dev/null
 }
@@ -213,6 +217,12 @@ check "neither paste submits (submit_key=none on both)" $? \
 grep -qiE '(^| )(enter|return)( |$)' "$c1/sendkey" 2>/dev/null
 check "a separate Enter keystroke submits the two-paste sequence" $? \
   "sendkey=$(cat "$c1/sendkey" 2>/dev/null)"
+
+# run_paste leaves HOTLINE_SUBMIT_SETTLE unset: the shipped 0.2s settle must sit
+# between the body paste and that Enter (claude-plugins-5zhp).
+GAP1=$(head -1 "$c1/sendkey.gap" 2>/dev/null)
+[[ "$GAP1" =~ ^[0-9.]+$ ]] && perl -e "exit($GAP1 >= 0.18 ? 0 : 1)"
+check "HOTLINE_SUBMIT_SETTLE unset → the Enter waits the shipped settle after the body paste (${GAP1}s)" $? "gap=$GAP1"
 
 # The whole reason terminal.paste exists: the payload rides a file path, never an
 # argv where `ps` would publish the work order (claude-plugins-86ka).

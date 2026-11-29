@@ -107,6 +107,12 @@ AGENT_KIND="claude"
 # the REPL before the bytes it is meant to submit have been ingested, and the Enter
 # is swallowed (claude-plugins-5zhp). 0.2s is the measured margin.
 SUBMIT_SETTLE="${HOTLINE_SUBMIT_SETTLE:-0.2}"
+# --wait-box's poll interval. The wait ends at whichever runs out first: its
+# ticks, ceil(budget / 0.4) of them whatever the interval, so at the shipped 0.4s
+# they never end it before the budget; or the whole-second clock deadline, never
+# more than 1s past it. A collapsed interval (tests) keeps every read and decision
+# and only shortens the wait, as HOTLINE_BOOT_POLL_SLEEP does for the boot waits.
+BOX_POLL_SLEEP="${HOTLINE_PASTE_BOX_POLL_SLEEP:-0.4}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -228,10 +234,22 @@ if [[ "$AGENT_KIND" == "codex" ]]; then
   # shellcheck source=../../../scripts/codex-rollout.sh
   source "$HOTLINE_SCRIPTS/codex-rollout.sh"
 fi
-if [[ "$AGENT_KIND" == "codex" && "$WAIT_BOX" != "0" ]]; then
+[[ "$BOX_POLL_SLEEP" =~ ^[0-9]*\.?[0-9]+$ ]] || BOX_POLL_SLEEP=0.4
+box_wait_start() {
   BOX_DEADLINE=$(( $(date +%s) + WAIT_BOX ))
+  BOX_TICKS=$(( (WAIT_BOX * 5 + 1) / 2 ))   # ceil(WAIT_BOX / 0.4)
+  BOX_TICK=0
+}
+# Sleeps one tick and returns 0 while both the ticks and the clock deadline last.
+box_wait_more() {
+  BOX_TICK=$((BOX_TICK + 1))
+  (( BOX_TICK <= BOX_TICKS )) && [[ $(date +%s) -le $BOX_DEADLINE ]] || return 1
+  sleep "$BOX_POLL_SLEEP"
+}
+if [[ "$AGENT_KIND" == "codex" && "$WAIT_BOX" != "0" ]]; then
+  box_wait_start
   BOX_READY=false
-  while [[ $(date +%s) -le $BOX_DEADLINE ]]; do
+  while :; do
     BOX_RAW=$(read_raw) || BOX_RAW=""
     if [[ -n "$BOX_RAW" ]]; then
       if CODEX_DIALOG=$(codex_startup_dialog "$BOX_RAW"); then
@@ -239,13 +257,13 @@ if [[ "$AGENT_KIND" == "codex" && "$WAIT_BOX" != "0" ]]; then
       fi
       codex_composer_ready "$BOX_RAW" && { BOX_READY=true; break; }
     fi
-    sleep 0.4
+    box_wait_more || break
   done
   $BOX_READY || undelivered "surface $SURFACE_REF never drew codex's input composer within ${WAIT_BOX}s, and no known codex dialog is on screen; delivering now would paste into whatever IS there. Nothing was sent." false
 elif [[ "$WAIT_BOX" != "0" ]]; then
-  BOX_DEADLINE=$(( $(date +%s) + WAIT_BOX ))
+  box_wait_start
   BOX_READY=false
-  while [[ $(date +%s) -le $BOX_DEADLINE ]]; do
+  while :; do
     BOX_RAW=$(read_raw) || BOX_RAW=""
     # The box gate reads only the BOTTOM of the capture, not the whole pane-height
     # tail the confirmation tiers below use. repl_box_present matches anywhere in its
@@ -290,7 +308,7 @@ elif [[ "$WAIT_BOX" != "0" ]]; then
     if [[ -n "$BOX_WINDOW" ]] && repl_trust_dialog_present "$BOX_WINDOW"; then
       undelivered "$(repl_trust_dialog_refusal --surface "$SURFACE_REF" "$CWD")" false
     fi
-    sleep 0.4
+    box_wait_more || break
   done
   $BOX_READY || undelivered "surface $SURFACE_REF never drew a claude input box (a ❯ padded with U+00A0) within ${WAIT_BOX}s; delivering now would paste the payload into whatever IS there — a shell would run it. The read is scroll-immune, so a scrolled pane is not the cause."
 fi

@@ -1137,7 +1137,9 @@ printf '[CALL_ID: waitboxnonce1]\n%s' "$MULTILINE_MSG" > "$box_dir/payload.txt"
 screen_shell_prompt > "$box_dir/screens/1.txt"
 echo 1 > "$box_dir/screens/count"; echo 0 > "$box_dir/screens/cursor"
 cp "$STUBROOT/paste_multiline/bin/cmux" "$box_dir/bin/cmux"
-BOX_OUT="$(STUB_CALLLOG="$box_dir/calls.log" STUB_SCREENS="$box_dir/screens" \
+# A collapsed poll interval: the same reads and the same timeout refusal, without
+# waiting out the 1s budget. The dead-REPL case below keeps the shipped interval.
+BOX_OUT="$(HOTLINE_PASTE_BOX_POLL_SLEEP=0.01 STUB_CALLLOG="$box_dir/calls.log" STUB_SCREENS="$box_dir/screens" \
   STUB_SURF="$SURF_UUID" STUB_WS="$WS_UUID" \
   CMUX_SOCKET_PATH="$box_sock" HOME="$box_dir" \
   PATH="$box_dir/bin:$PATH" bash "$PASTE_SCRIPT" \
@@ -1287,15 +1289,21 @@ printf '[CALL_ID: waitboxnonce2]\n%s' "$MULTILINE_MSG" > "$dead_dir/payload.txt"
 screen_dead_repl_in_history > "$dead_dir/screens/1.txt"
 echo 1 > "$dead_dir/screens/count"; echo 0 > "$dead_dir/screens/cursor"
 cp "$STUBROOT/paste_multiline/bin/cmux" "$dead_dir/bin/cmux"
-DEAD_OUT="$(STUB_CALLLOG="$dead_dir/calls.log" STUB_SCREENS="$dead_dir/screens" \
+# HOTLINE_PASTE_BOX_POLL_SLEEP unset: the shipped 0.4s interval, whose ticks must
+# outlast the 1s budget. Both ways out print the same refusal, so this one case
+# times it.
+DEAD_T0=$(perl -MTime::HiRes=time -e 'printf "%.2f", time')
+DEAD_OUT="$(env -u HOTLINE_PASTE_BOX_POLL_SLEEP STUB_CALLLOG="$dead_dir/calls.log" STUB_SCREENS="$dead_dir/screens" \
   STUB_SURF="$SURF_UUID" STUB_WS="$WS_UUID" \
   CMUX_SOCKET_PATH="$dead_sock" HOME="$dead_dir" \
   PATH="$dead_dir/bin:$PATH" bash "$PASTE_SCRIPT" \
   --surface "$SURF_UUID" --payload-file "$dead_dir/payload.txt" \
   --call-id waitboxnonce2 --wait-box 1 2>&1)"
+DEAD_SECS=$(perl -MTime::HiRes=time -e "printf '%.2f', time - $DEAD_T0")
 [[ "$DEAD_OUT" == *'"delivered":false'* && "$DEAD_OUT" == *"never drew a claude input box"* ]] \
-  && pass "--wait-box refuses a dead REPL's box render left in history" \
-  || fail "--wait-box refuses a dead REPL's box render left in history" "out: $DEAD_OUT"
+  && perl -e "exit($DEAD_SECS >= 1 ? 0 : 1)" \
+  && pass "--wait-box refuses a dead REPL's box render left in history, after the whole 1s budget (${DEAD_SECS}s)" \
+  || fail "--wait-box refuses a dead REPL's box render left in history, after the whole 1s budget" "secs=$DEAD_SECS out: $DEAD_OUT"
 [[ ! -s "$dead_dir/socket/requests.log" ]] \
   && pass "…and no paste request is made at all" \
   || fail "…and no paste request is made at all" "$(cat "$dead_dir/socket/requests.log")"
