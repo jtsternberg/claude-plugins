@@ -217,6 +217,10 @@ class SenderNotesTests(unittest.TestCase):
         self.state = self.home / '.agents-hotline/you-should-know'
         self.cursor = self.state / f'{self.SID}.since'
         self.notes = self.state / f'{self.SID}.jsonl'
+        # A note shown 3h (and 30s) ago, inside the first-send age cap; OLD is a
+        # cursor from before it.
+        self.AT = int(time.time() * 1000) - (3 * 3600 + 30) * 1000
+        self.OLD = self.AT - 4000
 
     def offer(self, shown_at, kind='offer'):
         view = {'kind': kind, 'line': 'the  migration\norder check will fail', 'explanation': 'LONG EXPLANATION', 'shownAt': shown_at}
@@ -254,11 +258,11 @@ class SenderNotesTests(unittest.TestCase):
     def test_first_send_carries_the_unread_note(self):
         # A note on screen before the sender's first send is still news: no cursor
         # means nothing was ever carried.
-        self.offer(5000)
+        self.offer(self.AT)
         content, status, nonce = self.send()
         self.assertEqual(status, 'delivered')
-        self.assertIn('Heads up: the migration order check will fail', content)
-        self.assertEqual(self.cursor.read_text(), '5000\n')
+        self.assertIn('Heads up (3h ago): the migration order check will fail', content)
+        self.assertEqual(self.cursor.read_text(), f'{self.AT}\n')
         self.assertEqual(len(self.notes.read_text().splitlines()), 1)
         content, _, nonce = self.send()
         self.assertEqual(content, self.plain(nonce))
@@ -266,47 +270,47 @@ class SenderNotesTests(unittest.TestCase):
     def test_first_send_without_a_note_is_byte_identical_and_writes_nothing(self):
         for kind in (None, 'explained'):
             with self.subTest(kind=kind):
-                if kind: self.offer(5000, kind=kind)
+                if kind: self.offer(self.AT, kind=kind)
                 content, status, nonce = self.send()
                 self.assertEqual((content, status), (self.plain(nonce), 'delivered'))
                 self.assertFalse(self.cursor.exists())
                 self.assertFalse(self.notes.exists())
 
     def test_no_new_note_is_byte_identical(self):
-        self.offer(5000); self.set_cursor(5000)
+        self.offer(self.AT); self.set_cursor(self.AT)
         content, _, nonce = self.send()
         self.assertEqual(content, self.plain(nonce))
-        self.assertEqual(self.cursor.read_text(), '5000\n')
+        self.assertEqual(self.cursor.read_text(), f'{self.AT}\n')
 
     def test_new_note_carried_compactly_once(self):
-        self.offer(5000); self.set_cursor(1000)
+        self.offer(self.AT); self.set_cursor(self.OLD)
         content, status, nonce = self.send()
         self.assertEqual(status, 'delivered')
         self.assertEqual(content, f'{nonce} [agent]\nhello\n\n'
             f"Sender's You-should-know notes (full text: {self.notes}):\n"
-            'Heads up: the migration order check will fail'
+            'Heads up (3h ago): the migration order check will fail'
             f'\n\nReply: hotline send {self.SID} …\nMessage ID: {nonce}')
         self.assertNotIn('LONG EXPLANATION', content)
         kept = [json.loads(l) for l in self.notes.read_text().splitlines()]
-        self.assertEqual([(n['explanation'], n['shownAt']) for n in kept], [('LONG EXPLANATION', 5000)])
-        self.assertEqual(self.cursor.read_text(), '5000\n')
+        self.assertEqual([(n['explanation'], n['shownAt']) for n in kept], [('LONG EXPLANATION', self.AT)])
+        self.assertEqual(self.cursor.read_text(), f'{self.AT}\n')
         content, _, nonce = self.send()
         self.assertEqual(content, self.plain(nonce))
 
     def test_undelivered_send_keeps_cursor_and_retry_recarries(self):
-        self.offer(5000); self.set_cursor(1000)
+        self.offer(self.AT); self.set_cursor(self.OLD)
         content, status, _ = self.send(deliver=False)
         self.assertEqual(status, 'unconfirmed')
-        self.assertIn('Heads up: the migration order check will fail', content)
-        self.assertEqual(self.cursor.read_text(), '1000\n')
+        self.assertIn('Heads up (3h ago): the migration order check will fail', content)
+        self.assertEqual(self.cursor.read_text(), f'{self.OLD}\n')
         content, status, _ = self.send()
         self.assertEqual(status, 'delivered')
-        self.assertIn('Heads up: the migration order check will fail', content)
-        self.assertEqual(self.cursor.read_text(), '5000\n')
+        self.assertIn('Heads up (3h ago): the migration order check will fail', content)
+        self.assertEqual(self.cursor.read_text(), f'{self.AT}\n')
         self.assertEqual(len(self.notes.read_text().splitlines()), 1)
 
     def test_t3_sent_advances_cursor(self):
-        self.offer(5000); self.set_cursor(1000)
+        self.offer(self.AT); self.set_cursor(self.OLD)
         bindir = self.home / 'bin'; bindir.mkdir()
         cli = bindir / 't3'; cli.write_text('#!/bin/sh\ncat > "$HOME/message"\necho Sent.\n'); cli.chmod(0o755)
         argv = ['send', 'thread_abc', 'hello', '--sender-id', self.SID]
@@ -315,30 +319,61 @@ class SenderNotesTests(unittest.TestCase):
              patch('sys.argv', argv), patch('builtins.print') as output:
             send.main()
         self.assertEqual(json.loads(output.call_args.args[0])['status'], 'sent')
-        self.assertIn('Heads up: the migration order check will fail', (self.home / 'message').read_text())
-        self.assertEqual(self.cursor.read_text(), '5000\n')
+        self.assertIn('Heads up (3h ago): the migration order check will fail', (self.home / 'message').read_text())
+        self.assertEqual(self.cursor.read_text(), f'{self.AT}\n')
 
     def test_reader_failure_sends_unchanged(self):
-        self.offer(5000); self.set_cursor(1000)
+        self.offer(self.AT); self.set_cursor(self.OLD)
         for body in ('exit 1', 'echo not-json', 'echo \'{"notes":"x"}\'', 'sleep 3'):
             with self.subTest(body=body):
                 bad = self.home / 'bad-reader.sh'; bad.write_text(body + '\n')
                 with patch.object(send, 'YSK_READER', bad), patch.dict(os.environ, {'HOTLINE_YSK_SEND_TIMEOUT': '0.3'}):
                     content, status, nonce = self.send()
                 self.assertEqual((content, status), (self.plain(nonce), 'delivered'))
-                self.assertEqual(self.cursor.read_text(), '1000\n')
+                self.assertEqual(self.cursor.read_text(), f'{self.OLD}\n')
+
+    def test_first_send_skips_a_note_past_the_age_cap_and_seeds_the_cursor(self):
+        # HOTLINE_YSK_MAX_AGE_HOURS unset: the shipped 6h cap.
+        stale = int(time.time() * 1000) - 7 * 3600 * 1000
+        self.offer(stale)
+        for _ in range(2):
+            content, status, nonce = self.send()
+            self.assertEqual((content, status), (self.plain(nonce), 'delivered'))
+            self.assertEqual(self.cursor.read_text(), f'{stale}\n')
+            self.assertFalse(self.notes.exists())
+
+    def test_age_cap_is_tunable(self):
+        stale = int(time.time() * 1000) - 7 * 3600 * 1000
+        self.offer(stale)
+        with patch.dict(os.environ, {'HOTLINE_YSK_MAX_AGE_HOURS': '8'}):
+            content, _, _ = self.send()
+        self.assertIn('Heads up (7h ago): the migration order check will fail', content)
+
+    def test_age_cap_applies_only_before_the_first_carry(self):
+        # A cursor means this sender's notes reach receivers already; a note shown
+        # since then is carried however old, with its age on the line.
+        stale = int(time.time() * 1000) - 7 * 3600 * 1000
+        self.offer(stale); self.set_cursor(stale - 1000)
+        content, _, _ = self.send()
+        self.assertIn('Heads up (7h ago): the migration order check will fail', content)
+
+    def test_age_is_one_floored_unit(self):
+        now = 10_000_000_000
+        cases = {0: '0s', 59_999: '59s', 60_000: '1m', 3_599_999: '59m', 3_600_000: '1h',
+                 86_399_999: '23h', 86_400_000: '1d', 3 * 86_400_000: '3d', -5000: '0s'}
+        self.assertEqual({ago: send.ysk_age(now - ago, now) for ago in cases}, cases)
 
     def test_broken_store_appends_one_line(self):
-        self.offer(5000, kind='brand-new-kind'); self.set_cursor(1000)
+        self.offer(self.AT, kind='brand-new-kind'); self.set_cursor(self.OLD)
         content, _, nonce = self.send()
         head, tail = self.plain(nonce).split('\n\nReply:')
         self.assertTrue(content.startswith(head + '\n\nSender-side note relay: maybe the you-should-know relay is broken: unknown view kind'), content)
         self.assertTrue(content.endswith('\n\nReply:' + tail))
         self.assertEqual(content.count('\n'), self.plain(nonce).count('\n') + 2)
-        self.assertEqual(self.cursor.read_text(), '1000\n')
+        self.assertEqual(self.cursor.read_text(), f'{self.OLD}\n')
 
     def test_sender_not_a_claude_session_is_untouched(self):
-        self.offer(5000)
+        self.offer(self.AT)
         content, _, nonce = self.send(sender='codex-thread-1')
         self.assertEqual(content, self.plain(nonce, 'codex-thread-1'))
         self.assertFalse(self.state.exists())

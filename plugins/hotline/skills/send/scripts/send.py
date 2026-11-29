@@ -202,8 +202,10 @@ def ysk_collect(sender_id):
     # No cursor yet means nothing was ever carried, so 0: a note still unread on the
     # sender's screen rides its first send. The store keeps only each session's
     # latest note, so that is at most one, and a note the session already moved
-    # past is no longer an offer. Only a carried note writes the cursor.
-    since = ysk_cursor(cursor_file) or 0
+    # past is no longer an offer. Only a carried note, or one too old to carry,
+    # writes the cursor.
+    cursor = ysk_cursor(cursor_file)
+    since = cursor or 0
     env = {**os.environ, 'HOME': str(HOME)}
     deadline = time.monotonic() + float(os.getenv('HOTLINE_YSK_SEND_TIMEOUT') or 5)
     cmd = ['bash', str(YSK_READER), '--session', sender_id, '--since', str(since), '--config-dir', str(config)]
@@ -214,6 +216,18 @@ def ysk_collect(sender_id):
     out = json.loads(ysk_run(cmd, env, deadline))
     notes = [n for n in out['notes'] if isinstance(n, dict) and isinstance(n.get('line'), str)
              and isinstance(n.get('shownAt'), (int, float)) and n['shownAt'] > since]
+    now_ms = time.time() * 1000
+    if cursor is None:
+        # A first send can come a day after the note it would carry, from a
+        # session whose later turns never sent anything: past the cap it is not
+        # news, and the cursor moves past it so no later send carries it either.
+        stale = [n for n in notes if now_ms - n['shownAt'] > ysk_max_age_ms()]
+        if stale:
+            notes = [n for n in notes if n not in stale]
+            seed = int(max(n['shownAt'] for n in stale))
+            def seed_cursor():
+                if ysk_cursor(cursor_file) is None: ysk_write(cursor_file, f'{seed}\n')
+            ysk_locked(base / f'{sender_id}.lock', seed_cursor)
     broken = out.get('broken')
     if not notes and not isinstance(broken, str):
         return None
@@ -240,10 +254,22 @@ def ysk_collect(sender_id):
         if not ysk_locked(base / f'{sender_id}.lock', keep):
             return None
         lines.append(f"Sender's You-should-know notes (full text: {notes_file}):")
-        lines += [f"{one_line(n.get('tag') or 'You should know')}: {one_line(n['line'])}" for n in notes]
+        lines += [f"{one_line(n.get('tag') or 'You should know')} ({ysk_age(n['shownAt'], now_ms)} ago): {one_line(n['line'])}" for n in notes]
     if isinstance(broken, str):
         lines.append(f'Sender-side note relay: {one_line(broken)}')
     return '\n\n' + '\n'.join(lines), (max(n['shownAt'] for n in notes) if notes else None)
+
+def ysk_max_age_ms():
+    try: hours = float(os.getenv('HOTLINE_YSK_MAX_AGE_HOURS') or 6)
+    except ValueError: hours = 6
+    return (hours if hours > 0 else 6) * 3_600_000
+
+def ysk_age(shown_at, now_ms):
+    # One unit, floored: the receiver needs "how fresh", not a timestamp.
+    s = max(0, int((now_ms - shown_at) // 1000))
+    for unit, size in (('d', 86400), ('h', 3600), ('m', 60)):
+        if s >= size: return f'{s // size}{unit}'
+    return f'{s}s'
 
 def one_line(text):
     return ' '.join(str(text).split())
