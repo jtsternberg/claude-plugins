@@ -221,8 +221,9 @@ ysk_late() { # <call-dir> <callee-session-id>
 #
 # The world: the seed, the callee's OWN store entry — not the store file's mtime,
 # which every session on the account moves — and, only when the store has no
-# entry for the callee (the canary's case), the store's mtime and size and the
-# transcript's. Exits non-zero when a store file does not parse.
+# entry for the callee (the canary's case), the transcript's mtime and size plus
+# what the canary reads of the store (below). Exits non-zero when a store file
+# does not parse.
 ysk_key_world() { # <call-dir> <callee-session-id>
   local d="$1" sid="$2" cfg="" seed="" cwd="" dir f files=() key entry="" tp tm sm grace
   { read -r cfg < "$d/claude_config_dir.txt"; } 2>/dev/null
