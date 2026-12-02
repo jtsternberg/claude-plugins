@@ -30,6 +30,7 @@ class SendTests(unittest.TestCase):
         os.environ.pop('CLAUDE_CONFIG_DIR', None)
         os.environ.pop('HOTLINE_CLAUDE_CONFIG_DIRS', None)
         os.environ.pop('AGENT_CLAUDE_CONFIG_DIRS', None)
+        os.environ.pop('HOTLINE_REPLY_LINE', None)
         self.db = self.home / '.t3/userdata/statev2.sqlite'
         self.db.parent.mkdir(parents=True)
         with closing(sqlite3.connect(self.db)) as db, db:
@@ -206,7 +207,7 @@ class SenderNotesTests(unittest.TestCase):
         self.home = Path(self.tmp.name)
         for p in (patch.object(send, 'HOME', self.home), patch.dict(os.environ)):
             p.start(); self.addCleanup(p.stop)
-        for k in ('CLAUDE_CONFIG_DIR', 'HOTLINE_CLAUDE_CONFIG_DIRS', 'AGENT_CLAUDE_CONFIG_DIRS', 'HOTLINE_YSK_SEND_DIR'):
+        for k in ('CLAUDE_CONFIG_DIR', 'HOTLINE_CLAUDE_CONFIG_DIRS', 'AGENT_CLAUDE_CONFIG_DIRS', 'HOTLINE_YSK_SEND_DIR', 'HOTLINE_REPLY_LINE'):
             os.environ.pop(k, None)
         # The reader reads $HOME's store; send hands it the module HOME.
         self.sessions = self.home / '.claude/sessions'; self.sessions.mkdir(parents=True)
@@ -229,7 +230,7 @@ class SenderNotesTests(unittest.TestCase):
     def set_cursor(self, ms):
         self.state.mkdir(parents=True, exist_ok=True); self.cursor.write_text(f'{ms}\n')
 
-    def send(self, deliver=True, sender=None):
+    def send(self, deliver=True, sender=None, extra=()):
         """→ (content the receiver got, status, nonce). deliver=False leaves no transcript evidence."""
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.unlink(missing_ok=True); server.bind(str(self.sock)); server.listen()
@@ -244,7 +245,7 @@ class SenderNotesTests(unittest.TestCase):
                     transcript.write_text(json.dumps({'type': 'user', 'message': frame['message']}) + '\n')
         thread = threading.Thread(target=receiver); thread.start()
         try:
-            argv = ['send', 'worker', 'hello', '--sender-id', sender or self.SID, '--timeout', '1' if deliver else '0']
+            argv = ['send', 'worker', 'hello', '--sender-id', sender or self.SID, '--timeout', '1' if deliver else '0', *extra]
             with patch.object(send, 'transcript', return_value=[transcript]), patch('sys.argv', argv), patch('builtins.print') as output:
                 send.main()
         finally:
@@ -254,6 +255,30 @@ class SenderNotesTests(unittest.TestCase):
     def plain(self, nonce, sender=None):
         # The envelope exactly as send.py built it before sender notes existed.
         return f'{nonce} [agent]\nhello\n\nReply: hotline send {sender or self.SID} …\nMessage ID: {nonce}'
+
+    def send_with(self, *extra):
+        content, _, nonce = self.send(extra=extra)
+        return content, nonce
+
+    def test_reply_line_replaces_default_and_keeps_message_id(self):
+        content, nonce = self.send_with('--reply-line', 'This is a script; do not reply.')
+        self.assertEqual(content, f'{nonce} [agent]\nhello\n\nThis is a script; do not reply.\nMessage ID: {nonce}')
+
+    def test_empty_reply_line_drops_the_line(self):
+        content, nonce = self.send_with('--reply-line', '')
+        self.assertEqual(content, f'{nonce} [agent]\nhello\n\nMessage ID: {nonce}')
+
+    def test_reply_line_env_applies_and_flag_wins(self):
+        os.environ['HOTLINE_REPLY_LINE'] = 'from env'
+        content, nonce = self.send_with()
+        self.assertEqual(content, f'{nonce} [agent]\nhello\n\nfrom env\nMessage ID: {nonce}')
+        content, nonce = self.send_with('--reply-line', 'from flag')
+        self.assertIn('\n\nfrom flag\nMessage ID', content)
+
+    def test_unset_reply_line_keeps_default(self):
+        os.environ.pop('HOTLINE_REPLY_LINE', None)
+        content, nonce = self.send_with()
+        self.assertEqual(content, self.plain(nonce))
 
     def test_first_send_carries_the_unread_note(self):
         # A note on screen before the sender's first send is still news: no cursor

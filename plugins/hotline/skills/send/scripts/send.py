@@ -305,6 +305,7 @@ def main():
     parser.add_argument('target'); parser.add_argument('message')
     parser.add_argument('--sender-id', default=os.getenv('T3CODE_THREAD_ID') or os.getenv('CLAUDE_CODE_SESSION_ID') or os.getenv('CODEX_THREAD_ID'))
     parser.add_argument('--sender-name', default=os.getenv('HOTLINE_SENDER_NAME', 'agent'))
+    parser.add_argument('--reply-line', default=os.environ.get('HOTLINE_REPLY_LINE'), help='replace the "Reply: hotline send ..." line; empty drops it')
     parser.add_argument('--timeout', type=float, default=20)
     parser.add_argument('--attest-mode', choices=('bypass', 'prompting'), help='opt in to asserting sender permission class to Claude')
     args = parser.parse_args()
@@ -320,7 +321,9 @@ def main():
     if not hosted:
         try: ysk = ysk_collect(args.sender_id)
         except Exception: ysk = None
-    message = f'{nonce} [{args.sender_name}]\n{args.message}{ysk[0] if ysk else ""}\n\nReply: hotline send {sender} …\nMessage ID: {nonce}'
+    # A script sender has no session to reply to; None keeps the default line, '' drops it.
+    reply = f'Reply: hotline send {sender} …' if args.reply_line is None else args.reply_line.strip()
+    message = f'{nonce} [{args.sender_name}]\n{args.message}{ysk[0] if ysk else ""}\n\n{reply + chr(10) if reply else ""}Message ID: {nonce}'
     evidence = ''
     if route == 't3':
         proc = subprocess.run(['t3', 'thread', 'send', target, '-'], input=message, capture_output=True, text=True)
