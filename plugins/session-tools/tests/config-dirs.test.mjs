@@ -10,7 +10,7 @@ import path from 'node:path';
 import { projectsRoots } from '../scripts/lib/transcript.mjs';
 import { resolve, AmbiguousTarget } from '../scripts/lib/session-index.mjs';
 
-const VARS = ['HOME', 'CLAUDE_CONFIG_DIR', 'AGENT_CLAUDE_CONFIG_DIRS'];
+const VARS = ['HOME', 'CLAUDE_CONFIG_DIR', 'AGENT_CLAUDE_CONFIG_DIRS', 'CODEX_HOME', 'CODEX_SESSIONS_DIR'];
 
 function sandbox(t) {
 	const saved = Object.fromEntries(VARS.map(v => [v, process.env[v]]));
@@ -24,6 +24,8 @@ function sandbox(t) {
 	process.env.HOME = home;
 	delete process.env.CLAUDE_CONFIG_DIR;
 	delete process.env.AGENT_CLAUDE_CONFIG_DIRS;
+	delete process.env.CODEX_SESSIONS_DIR;
+	process.env.CODEX_HOME = path.join(home, '.codex');
 	return home;
 }
 

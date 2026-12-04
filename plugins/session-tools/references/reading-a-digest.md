@@ -69,3 +69,7 @@ The digest header names the transcript path. `Grep` it directly, or re-run with
 
 `claude --resume <id> --fork-session` is a last resort only: it replays the entire
 transcript into a fresh context and costs a full prefill.
+
+## Codex rollouts
+
+Codex sessions are discovered under `$CODEX_SESSIONS_DIR` when set, otherwise `sessions/` in `$CODEX_HOME` (default `~/.codex`). Set the owning home for another account. Resolve Codex rollouts by ID or ID prefix; Codex thread titles are not indexed. Conversation text is shown, but compaction, tool calls, tool outputs, and lifecycle events are not fully represented; inspect the original rollout for those. An UNKNOWN tail is not evidence that a session is finished or blocked.

@@ -128,12 +128,13 @@ async function main() {
 		throw err;
 	}
 
-	// md and json are archival/structured readers — they promise the whole record,
+	// Claude md and json are archival/structured readers — they preserve tool records,
 	// so they parse at archive fidelity (slash commands and tool output kept). The
-	// digest and text shapes stay lossy on purpose; that asymmetry is the product.
+	// digest and text shapes stay lossy on purpose. Codex tool records are omitted.
 	const archive = o.format === 'md' || o.format === 'json';
 	const parsed = parseTranscript(file, { archive });
 	const signals = deriveSignals(parsed.entries, parsed.subagents);
+	if (parsed.meta.harness === 'codex') signals.tail = { state: 'unknown', detail: 'Codex tool and lifecycle records are not classified; inspect the transcript for pending work' };
 	const data = { meta: parsed.meta, entries: parsed.entries, signals };
 
 	const resolvedBeads = o.beads ? resolveBeads(signals.beadIds) : {};

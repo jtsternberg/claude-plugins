@@ -32,7 +32,7 @@ function conversational(entries) {
 }
 
 function renderTurn(e, truncAt, opts = {}) {
-	const who = e.role === 'user' ? '**You:**' : '**Claude:**';
+	const who = e.role === 'user' ? '**You:**' : `**${opts.harness === 'codex' ? 'Codex' : 'Claude'}:**`;
 	const lines = [];
 	const text = trunc(e.text, truncAt);
 	if (text) lines.push(`${who} ${text}`);
@@ -184,6 +184,7 @@ export function formatDigest(data, opts = {}) {
 		L.push(`- **last activity** ${humanIdle(meta.idleMs)} (${meta.liveness})${meta.startedAt ? ` · started ${meta.startedAt.slice(0, 16).replace('T', ' ')}` : ''}`);
 		const yours = convo.filter(e => e.role === 'user').length;
 		L.push(`- **size** ${convo.length} turns (${yours} from you) · transcript ${fmtBytes(meta.sizeBytes)}`);
+		if (meta.harness === 'codex') L.push('- **Codex limitation** tool calls and outputs are omitted; tail status may be incomplete.');
 		if (meta.version) L.push(`- **claude-code** ${meta.version}`);
 		L.push('');
 
@@ -194,6 +195,7 @@ export function formatDigest(data, opts = {}) {
 			: tail.state === 'user-spoke-last' ? '**YOUR MESSAGE MAY BE UNANSWERED**'
 			: tail.state === 'maybe-blocked' ? '**MAY BE WAITING ON YOU**'
 			: tail.state === 'mid-turn' ? '**INTERRUPTED MID-TURN**'
+			: tail.state === 'unknown' ? '**UNKNOWN**'
 			: 'Not blocked';
 		L.push(`${flag} — ${tail.detail || ''}`);
 		if (tail.question) { L.push(''); L.push('> ' + oneLine(tail.question, 300)); }
@@ -266,7 +268,7 @@ export function formatDigest(data, opts = {}) {
 		L.push(`## Recent turns (last ${recent.length})`);
 		L.push('');
 		const turnStarts = [];
-		for (const e of recent) { turnStarts.push(at() + 1); L.push(renderTurn(e, truncAt)); L.push(''); }
+		for (const e of recent) { turnStarts.push(at() + 1); L.push(renderTurn(e, truncAt, { harness: meta.harness })); L.push(''); }
 
 		return { text: L.join('\n'), recentAt, turnStarts };
 	};
@@ -320,13 +322,14 @@ export function formatDigest(data, opts = {}) {
 export function formatMd(data) {
 	const { meta, entries } = data;
 	const L = [`# ${meta.title || meta.slug || meta.sessionId}`, ''];
+	if (meta.harness === 'codex') L.push('> Codex tool calls and outputs are omitted; inspect the original rollout for full detail.', '');
 	L.push(`- session \`${meta.sessionId}\``);
 	L.push(`- cwd \`${meta.cwd || '(unknown)'}\`${meta.gitBranch ? ` · branch \`${meta.gitBranch}\`` : ''}`);
 	L.push(`- ${meta.startedAt || '?'} → ${meta.lastAt || '?'}`);
 	L.push('');
 	for (const e of mergeConversation(entries, { attachToolResults: true })) {
 		if (e.kind === 'compaction') { L.push('---', '', '### ⟲ Context compacted', '', e.text, ''); continue; }
-		L.push(renderTurn(e, 1e9, { archive: true }), '');
+		L.push(renderTurn(e, 1e9, { archive: true, harness: meta.harness }), '');
 	}
 	return L.join('\n');
 }

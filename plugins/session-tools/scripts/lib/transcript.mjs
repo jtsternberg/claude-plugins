@@ -205,6 +205,16 @@ export function parseLine(line, opts = {}) {
 
 	const ts = obj.timestamp || null;
 
+ // Codex records conversation in response_item messages, not Claude's message field.
+ if (obj.type === 'response_item' && obj.payload?.type === 'message') {
+  const m = obj.payload;
+  if (!['user', 'assistant'].includes(m.role)) return null;
+  const text = (Array.isArray(m.content) ? m.content : []).filter(b => ['input_text', 'output_text'].includes(b.type) && typeof b.text === 'string').map(b => b.text).join('\n').trim();
+  if (!text || (m.role === 'user' && /^<(?:environment_context|permissions instructions|skills_instructions)>/.test(text))) return null;
+  return { role: m.role, kind: 'text', ts, text, toolUses: [], stopReason: null };
+ }
+ if (obj.type === 'compacted' && typeof obj.payload?.message === 'string') return { role: 'system', kind: 'compaction', ts, text: obj.payload.message };
+
 	// Compaction boundary — Claude's own summary of everything before it. High
 	// value on catch-up, so it is kept in full.
 	if (obj.isCompactSummary === true) {
@@ -331,6 +341,8 @@ export function parseTranscript(filePath, opts = {}) {
 	const raw = fs.readFileSync(filePath, 'utf8');
 	const lines = raw.split('\n');
 	const entries = [];
+	let codexMeta = null;
+	try { const first = JSON.parse(lines.find(line => line.trim()) || '{}'); if (first.type === 'session_meta' && first.payload?.id) codexMeta = first; } catch { /* malformed first record */ }
 	let firstObj = null, lastObj = null;
 	const titles = { custom: null, ai: null };
 
@@ -359,8 +371,10 @@ export function parseTranscript(filePath, opts = {}) {
 		if (e) entries.push(e);
 	}
 
+	const meta = readMeta(filePath, firstObj, lastObj, titles);
+	if (codexMeta) { meta.sessionId = codexMeta.payload.id; meta.cwd = codexMeta.payload.cwd || null; meta.gitBranch = codexMeta.payload.git?.branch || null; meta.startedAt = codexMeta.timestamp || null; meta.harness = 'codex'; meta.limitations = ['Codex tool calls and outputs are omitted', 'Codex lifecycle and tail status are not fully classified']; }
 	return {
-		meta: readMeta(filePath, firstObj, lastObj, titles),
+		meta,
 		entries,
 		subagents: readSubagents(filePath),
 	};

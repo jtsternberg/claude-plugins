@@ -8,8 +8,8 @@
 //   2. name / slug / title → needs a cached index, since slugs and titles live
 //      INSIDE the files. Built by reading only the head + tail of each file.
 //
-// Filenames ARE the session id and are unique across every project dir
-// (verified: no basename appears in two dirs), so an id resolves unambiguously.
+// Claude filenames are session IDs; Codex rollout filenames end in the ID.
+// Duplicate IDs across distinct files are reported as ambiguous.
 // The encoded-cwd dir name is lossy (every non-alphanumeric collapses to '-'),
 // so cwd is always read OUT of the transcript, never decoded from the dir name.
 // =============================================================================
@@ -42,8 +42,30 @@ function sessionFilesIn(dir) {
 	} catch { return []; }
 }
 
+function codexFiles() {
+	const root = process.env.CODEX_SESSIONS_DIR || path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'sessions');
+	const files = [];
+	function walk(dir, depth) {
+		if (depth > 3) return;
+		let entries;
+		try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+		for (const e of entries) {
+			const p = path.join(dir, e.name);
+			if (e.isDirectory() && /^\d+$/.test(e.name)) walk(p, depth + 1);
+			else if (e.isFile() && /^rollout-.*-[0-9a-f-]{36}\.jsonl$/i.test(e.name)) files.push(p);
+		}
+	}
+	walk(root, 0);
+	return files;
+}
+
+function sessionId(file) {
+	const base = path.basename(file, '.jsonl');
+	return base.match(/^rollout-.*-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i)?.[1] || base;
+}
+
 export function allSessionFiles() {
-	return projectDirs().flatMap(sessionFilesIn);
+	return [...new Set([...projectDirs().flatMap(sessionFilesIn), ...codexFiles()])];
 }
 
 /** Read the first and last EDGE_BYTES of a file, returning complete lines only. */
@@ -74,7 +96,7 @@ export function describeFile(file) {
 	let st;
 	try { st = fs.statSync(file); } catch { return null; }
 	const rec = {
-		id: path.basename(file, '.jsonl'),
+		id: sessionId(file),
 		file, cwd: null, gitBranch: null, slug: null, title: null,
 		mtimeMs: st.mtimeMs, sizeBytes: st.size,
 	};
@@ -85,6 +107,7 @@ export function describeFile(file) {
 		try { o = JSON.parse(line); } catch { continue; }
 		if (!o || typeof o !== 'object') continue;
 		if (!rec.cwd && o.cwd) rec.cwd = o.cwd;
+		if (o.type === 'session_meta') { rec.cwd ||= o.payload?.cwd || null; rec.gitBranch ||= o.payload?.git?.branch || null; }
 		if (o.gitBranch) rec.gitBranch = o.gitBranch;
 		if (o.slug) rec.slug = o.slug;
 		if (o.type === 'custom-title' && o.title) rec.title = o.title;
@@ -166,14 +189,15 @@ export function resolve(target, { cwd = process.cwd() } = {}) {
 
 	// --- Tier 1: id / id-prefix. Directory scan only, no file reads. ---
 	const files = allSessionFiles();
-	const exact = files.filter(f => path.basename(f, '.jsonl') === t);
+	const exact = files.filter(f => sessionId(f).toLowerCase() === t.toLowerCase());
 	if (exact.length === 1) return { file: exact[0], how: 'id' };
+	if (exact.length > 1) throw new AmbiguousTarget(t, rankCandidates(exact.map(describeFile).filter(Boolean), cwd));
 
 	// 2 chars is enough to treat it as an id prefix: listing candidates is far more
 	// useful than a bare "not found" when someone types the first few characters.
 	const looksLikeId = /^[0-9a-f]{2,}(-[0-9a-f]+)*$/i.test(t);
 	if (looksLikeId) {
-		const pre = files.filter(f => path.basename(f, '.jsonl').startsWith(t.toLowerCase()));
+		const pre = files.filter(f => sessionId(f).toLowerCase().startsWith(t.toLowerCase()));
 		if (pre.length === 1) return { file: pre[0], how: 'id-prefix' };
 		if (pre.length > 1) {
 			throw new AmbiguousTarget(t, rankCandidates(pre.map(describeFile).filter(Boolean), cwd));

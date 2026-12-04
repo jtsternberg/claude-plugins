@@ -1,6 +1,6 @@
 # Session Tools
 
-A bucket of skills for working with Claude Code session transcripts stored under `~/.claude/projects/`. Recap them, catch up on one you abandoned, clean up, retitle, or otherwise make sense of what your past sessions contain.
+Tools for working with Claude Code session transcripts stored under `~/.claude/projects/`. The fork and catch-up reader also finds Codex rollouts under `$CODEX_HOME/sessions` (default `~/.codex/sessions`) or `$CODEX_SESSIONS_DIR`. Codex output includes conversation text but omits tool calls and outputs; inspect the rollout for those. Recap them, catch up on one you abandoned, clean up, retitle, or otherwise make sense of what your past sessions contain.
 
 ## Install
 
