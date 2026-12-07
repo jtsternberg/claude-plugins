@@ -39,7 +39,7 @@ Displays a dynamic status line at the bottom of your Claude Code terminal showin
   - **Current directory**: just the folder name when a dirmap key is shown, else the `~`-relative path, collapsed to `first/3/segs/‹‹N››/last/two` past 50 characters
   - **Git branch**: green when clean, yellow when dirty, with `●` for unstaged/untracked and `✚` for staged changes
 - **Cost**: session cost in USD, after the last segment
-- **Context usage**: Visual bar showing conversation context consumption
+- **Context usage**: Visual bar showing conversation context consumption. When the session auto-compacts below the model's size, the bar is scaled to the model size with a yellow `│` at the compaction window and reads `56% (222k/~400k, max 1000k)`. The percentage is of the compaction window; the window itself is estimated (`~`) because Claude Code does not report it
 - **Session ID**: Shown at the end of the second line, so you don't need `/status` to copy it, or on its own third line when the terminal (`COLUMNS`) is too narrow to fit it
 - **Conversation summary** (optional): 💭 one-line summary of recent messages from a local Ollama model — see below
 

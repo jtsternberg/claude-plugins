@@ -208,36 +208,80 @@ function get_context_usage($transcript_path, $max_context) {
  * @param int $percentage Context usage percentage (0-100)
  * @param bool $is_estimate Whether this is an estimate
  * @param int $max_k Max context in thousands
+ * @param array|null $capped ['used_k', 'window_k'] when a smaller compaction window caps the session
  * @return string Formatted context bar with colors
  */
-function get_context_bar($percentage, $is_estimate, $max_k, $compact_used_k = null) {
+function get_context_bar($percentage, $is_estimate, $max_k, $capped = null) {
     $bar_width = 15;
     $bar = '';
 
     // Color codes
     $c_accent = "\033[38;5;74m";   // blue
     $c_empty = "\033[38;5;238m";   // dark gray
+    $c_marker = "\033[38;5;220m";  // yellow
     $c_reset = "\033[0m";
 
+    // A capped session scales the bar to the model size and marks the compaction window on it.
+    $fill_pct = $percentage;
+    $marker_cell = -1;
+    $partial = '▄';
+    if ($capped !== null) {
+        $fill_pct = $capped['used_k'] * 100 / $max_k;
+        $marker_cell = min($bar_width - 1, (int)($capped['window_k'] * $bar_width / $max_k));
+        $partial = '▍';
+    }
+
     for ($i = 0; $i < $bar_width; $i++) {
+        if ($i === $marker_cell) {
+            $bar .= $c_marker . '│' . $c_reset;
+            continue;
+        }
+
         $bar_start = $i * (100 / $bar_width);
-        $progress = $percentage - $bar_start;
+        $progress = $fill_pct - $bar_start;
 
         if ($progress >= 5.3) {
             $bar .= $c_accent . '█' . $c_reset;
         } elseif ($progress >= 2) {
-            $bar .= $c_accent . '▄' . $c_reset;
+            $bar .= $c_accent . $partial . $c_reset;
         } else {
             $bar .= $c_empty . '░' . $c_reset;
         }
     }
 
-    if ($compact_used_k !== null) {
-        return $bar . ' ' . getMsg("{$percentage}% to compact · {$compact_used_k}k", 'dark_gray');
+    if ($capped !== null) {
+        return $bar . ' ' . getMsg("{$percentage}% ({$capped['used_k']}k/~{$capped['window_k']}k, max {$max_k}k)", 'dark_gray');
     }
 
     $prefix = $is_estimate ? '~' : '';
     return $bar . ' ' . getMsg("{$prefix}{$percentage}% of {$max_k}k", 'dark_gray');
+}
+
+/**
+ * Estimate the auto-compact window (in thousands) behind a used_percentage.
+ *
+ * The payload never reports the window, but used_percentage is its rounded share of the tokens,
+ * which bounds it to an interval. The nearest multiple of 10k to the interval's middle wins
+ * (windows are set in round numbers); with none inside, the middle rounded to 1k.
+ *
+ * @param int $tokens Exact tokens in context (total_input_tokens)
+ * @param float $pct used_percentage as reported (rounded to a whole number)
+ * @param int $max_context Model context size in tokens; the window is capped at it
+ * @return int Window in thousands
+ */
+function estimate_compact_window_k($tokens, $pct, $max_context) {
+    $lo = $tokens * 100 / ($pct + 0.5);
+    $hi = min($max_context, $tokens * 100 / max($pct - 0.5, 0.01));
+    $mid = ($lo + $hi) / 2;
+
+    $best = null;
+    for ($w = (int)(ceil($lo / 10000) * 10000); $w <= $hi; $w += 10000) {
+        if ($best === null || abs($w - $mid) < abs($best - $mid)) {
+            $best = $w;
+        }
+    }
+
+    return (int)round(($best ?? $mid) / 1000);
 }
 
 /**
@@ -537,17 +581,20 @@ function generate_status_line($input_data) {
     $transcript_path = $input_data['transcript_path'] ?? '';
     $max_context = $input_data['context_window']['context_window_size'] ?? 200000;
     $max_k = (int)($max_context / 1000);
-    $compact_used_k = null;
+    $capped = null;
     if (isset($input_data['context_window']['used_percentage'])) {
         $pct = (int)$input_data['context_window']['used_percentage'];
         $is_estimate = false;
         // Since v2.1.336 used_percentage is measured against the auto-compact window, which the
         // payload never reports. Tokens are exact, so a percentage that disagrees with
-        // tokens / context_window_size means a smaller window is in play: name the tokens, not a denominator.
+        // tokens / context_window_size means a smaller window is in play; the bar then shows both scales.
         $tokens = (int)($input_data['context_window']['total_input_tokens'] ?? 0);
         if ($tokens > 0 && $max_context > 0
             && abs($tokens * 100 / $max_context - (float)$input_data['context_window']['used_percentage']) > 0.51) {
-            $compact_used_k = (int)round($tokens / 1000);
+            $capped = [
+                'used_k' => (int)round($tokens / 1000),
+                'window_k' => estimate_compact_window_k($tokens, (float)$input_data['context_window']['used_percentage'], $max_context),
+            ];
         }
     } else {
         list(, $pct, $is_estimate) = get_context_usage($transcript_path, $max_context);
@@ -574,7 +621,7 @@ function generate_status_line($input_data) {
 
     // Line 2: context bar + rate limits with visual bars
     $line2_parts = [];
-    $line2_parts[] = get_context_bar($pct, $is_estimate, $max_k, $compact_used_k);
+    $line2_parts[] = get_context_bar($pct, $is_estimate, $max_k, $capped);
 
     if (isset($input_data['rate_limits']['five_hour']['used_percentage'])) {
         $resets_at = $input_data['rate_limits']['five_hour']['resets_at'] ?? null;
