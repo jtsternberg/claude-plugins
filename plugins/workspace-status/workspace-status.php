@@ -210,7 +210,7 @@ function get_context_usage($transcript_path, $max_context) {
  * @param int $max_k Max context in thousands
  * @return string Formatted context bar with colors
  */
-function get_context_bar($percentage, $is_estimate, $max_k) {
+function get_context_bar($percentage, $is_estimate, $max_k, $compact_used_k = null) {
     $bar_width = 15;
     $bar = '';
 
@@ -230,6 +230,10 @@ function get_context_bar($percentage, $is_estimate, $max_k) {
         } else {
             $bar .= $c_empty . '░' . $c_reset;
         }
+    }
+
+    if ($compact_used_k !== null) {
+        return $bar . ' ' . getMsg("{$percentage}% to compact · {$compact_used_k}k", 'dark_gray');
     }
 
     $prefix = $is_estimate ? '~' : '';
@@ -533,9 +537,18 @@ function generate_status_line($input_data) {
     $transcript_path = $input_data['transcript_path'] ?? '';
     $max_context = $input_data['context_window']['context_window_size'] ?? 200000;
     $max_k = (int)($max_context / 1000);
+    $compact_used_k = null;
     if (isset($input_data['context_window']['used_percentage'])) {
         $pct = (int)$input_data['context_window']['used_percentage'];
         $is_estimate = false;
+        // Since v2.1.336 used_percentage is measured against the auto-compact window, which the
+        // payload never reports. Tokens are exact, so a percentage that disagrees with
+        // tokens / context_window_size means a smaller window is in play: name the tokens, not a denominator.
+        $tokens = (int)($input_data['context_window']['total_input_tokens'] ?? 0);
+        if ($tokens > 0 && $max_context > 0
+            && abs($tokens * 100 / $max_context - (float)$input_data['context_window']['used_percentage']) > 0.51) {
+            $compact_used_k = (int)round($tokens / 1000);
+        }
     } else {
         list(, $pct, $is_estimate) = get_context_usage($transcript_path, $max_context);
     }
@@ -561,7 +574,7 @@ function generate_status_line($input_data) {
 
     // Line 2: context bar + rate limits with visual bars
     $line2_parts = [];
-    $line2_parts[] = get_context_bar($pct, $is_estimate, $max_k);
+    $line2_parts[] = get_context_bar($pct, $is_estimate, $max_k, $compact_used_k);
 
     if (isset($input_data['rate_limits']['five_hour']['used_percentage'])) {
         $resets_at = $input_data['rate_limits']['five_hour']['resets_at'] ?? null;
