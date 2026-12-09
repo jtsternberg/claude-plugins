@@ -596,6 +596,17 @@ if printf '%s' "$ERRE" | grep -qi "left OPEN"; then
 else
   fail "the exit-3 message says the surface was left open" "err=$ERRE"
 fi
+# Exit 3 is resumable: a re-run on the same call_dir (the caller knows the
+# interjection was its own side note) must keep waiting, not replay the verdict.
+set +e
+ERRE2=$(HOME="$HE" PATH="$SDE:$PATH" HOTLINE_PREEMPT_GRACE=6 \
+  bash "$DIAL_SCRIPTS/wait-for-response.sh" "$CDE" --timeout 60 --submit-deadline 99 2>&1 >/dev/null)
+set -e
+if printf '%s' "$ERRE2" | grep -q "resuming with a fresh"; then
+  pass "a re-run after exit 3 resumes the wait instead of replaying the verdict"
+else
+  fail "a re-run after exit 3 resumes the wait instead of replaying the verdict" "err=$ERRE2"
+fi
 rm -rf "$HE" "$CDE" "$SDE"
 
 # ---- submit discrimination (claude-plugins-mo8m) ---------------------------

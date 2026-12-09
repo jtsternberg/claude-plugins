@@ -770,6 +770,23 @@ out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
 [[ $rc -eq 3 ]] && grep -q 'reassigned mid-call' "$t/err.txt"
 check "a preempted callee → exit 3, naming the preempting prompt" $? \
   "rc=$rc stderr=$(cat "$t/err.txt")"
+# herdr used to exit 3 on FIRST sight of the interjection, so one note typed into a
+# remote callee ended the wait on a live work order. It must open the same grace
+# window cmux does — the 10s budget above expired inside the 180s default window.
+grep -q 'waiting 180s for a STATUS naming' "$t/err.txt"
+check "…after opening the preempt grace window, not on first sight" $? \
+  "stderr=$(cat "$t/err.txt")"
+
+# Exit 3 is resumable: the interjection was the caller's own side note, the callee
+# finishes the original order, and a re-run on the same call_dir reads the answer.
+printf '{"type":"assistant","isSidechain":false,"sessionId":"herdr-sess","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"noted.\\nall done\\nSTATUS: WORK_COMPLETE call_id=%s"}]}}\n' "$NONCE" >> "$TR"
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HOTLINE_POLL_SLEEP=0 \
+      bash "$WAIT_RESPONSE" "$cd_path" --timeout 10 2>"$t/err.txt"); rc=$?
+[[ $rc -eq 0 ]] && jq -e '.response | contains("all done")' <<<"$out" >/dev/null 2>&1
+check "a re-run after exit 3 resumes the wait and reads the late answer" $? \
+  "rc=$rc out=$out stderr=$(cat "$t/err.txt")"
+
 
 # A call dir with no agent name is still a launcher bug — but the ANSWER may already
 # be on disk, and refusing to look because the GATE is missing throws away a finished

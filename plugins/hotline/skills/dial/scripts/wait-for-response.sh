@@ -83,6 +83,8 @@
 #       exactly as on exit 4: this verdict is a judgement about a human's intent
 #       read off a transcript, and closing the surface would destroy the only place
 #       to check it — the very thing the message tells the caller to do.
+#       RESUMABLE like exit 5: re-running on the same call_dir (with a larger
+#       HOTLINE_PREEMPT_GRACE when the interjection was a side note) keeps waiting.
 #       (claude-plugins-dvjo, claude-plugins-mrpi)
 #   4 — AWAITING_REVIEW: response received, but the work order is NOT finished —
 #       the callee reported a checkpoint and is idle waiting for your review or
@@ -171,8 +173,9 @@
 # Re-invoking on the same call_dir is supported and always opens a FRESH --timeout
 # budget. A previous waiter's timeout is a fact about how long that waiter was
 # willing to wait, not about the call, so it is recorded as a resumable marker
-# instead of a terminal verdict — see WAITER_TIMEOUT_MARKER below. A real remote
-# failure (launcher error, preemption) still short-circuits instantly.
+# instead of a terminal verdict — see WAITER_TIMEOUT_MARKER below. So is a
+# preemption (exit 3), which is a judgement about intent, not a failure. A real
+# remote failure (launcher error) still short-circuits instantly.
 # (claude-plugins-tyaj)
 #
 # Environment:
@@ -340,7 +343,7 @@ fi
 # The fix separates the two facts. A timeout drops this marker alongside
 # done+error.txt, and finding it here means "a waiter gave up", not "the call
 # failed" — so we clear the terminal state and poll again with a full budget
-# measured from now. A real remote failure (launcher error, preemption) writes
+# measured from now. A real remote failure (launcher error) writes
 # error.txt WITHOUT the marker and still short-circuits immediately, unchanged.
 # response.json is the guard against clearing a call that genuinely finished.
 # (claude-plugins-tyaj)
@@ -803,6 +806,25 @@ if $HERDR_MODE; then
   LAST_SIZE=-1
   QUIET_SINCE=0
   API_CHECKED_SIZE=-1
+  # Grace-window state, as in cmux mode: -1 = no preempting prompt seen yet.
+  H_PREEMPT_SEEN_AT=-1
+  H_PREEMPT_TEXT=""
+  # Exit 3 is recorded resumable (record_waiter_timeout): it is a guess about a
+  # human's intent, so a caller who knows the interjection was theirs can re-run on
+  # the same call_dir — with a larger HOTLINE_PREEMPT_GRACE — and keep waiting.
+  herdr_preempt_exit() {
+    {
+      echo "Callee reassigned mid-call — a new prompt arrived in its session after ours, and no STATUS for call_id=$CALL_ID arrived within the ${PREEMPT_GRACE}s grace window after the preempting prompt."
+      echo "Preempting prompt: $H_PREEMPT_TEXT"
+      echo "herdr agent: $AGENT · transcript: $TRANSCRIPT_PATH"
+      echo "Our work order may well have completed anyway — read the transcript, or \`${HERDR_HOP}herdr agent attach $AGENT\`, before re-dialing."
+      echo "If that prompt was a side note and the order is still running, re-run this script on the same call_dir to keep waiting (raise HOTLINE_PREEMPT_GRACE so the window outlasts the work); it sends nothing."
+    } > "$CALL_DIR/error.txt"
+    record_waiter_timeout "mode=herdr preempted"
+    touch "$CALL_DIR/done"
+    cat "$CALL_DIR/error.txt" >&2
+    exit 3
+  }
   while [[ $H_ELAPSED -lt $TIMEOUT ]]; do
     # --- The transcript FIRST, every iteration. -----------------------------
     # Before the gate, deliberately: the answer may already be on disk (the callee
@@ -855,17 +877,25 @@ if $HERDR_MODE; then
           emit_response_json
           exit 9
           ;;
-        10) H_SUBMITTED=true ;;   # submitted, model working — be patient
-        12)                       # preempted: a new human prompt landed after ours
-          {
-            echo "Callee reassigned mid-call — a new prompt arrived in its session after ours, so it will never emit STATUS for call_id=$CALL_ID."
-            echo "Preempting prompt: $T_OUT"
-            echo "herdr agent: $AGENT · transcript: $TRANSCRIPT_PATH"
-            echo "Our work order may well have completed anyway — read the transcript, or \`${HERDR_HOP}herdr agent attach $AGENT\`, before re-dialing."
-          } > "$CALL_DIR/error.txt"
-          touch "$CALL_DIR/done"
-          cat "$CALL_DIR/error.txt" >&2
-          exit 3
+        10)                       # submitted, model working — be patient
+          H_SUBMITTED=true
+          # Post-interjection evidence we are still the live order voids the window.
+          H_PREEMPT_SEEN_AT=-1
+          H_PREEMPT_TEXT=""
+          ;;
+        12)                       # a new prompt landed after ours, nothing since names our nonce
+          # Same grace window as cmux mode, for the same reason: a human redirecting
+          # THIS order and one reassigning the session look identical until the
+          # callee's next STATUS. herdr used to exit 3 here on first sight, so one
+          # typed note into a remote callee ended the wait on a live work order.
+          H_PREEMPT_TEXT="$T_OUT"
+          if [[ $H_PREEMPT_SEEN_AT -lt 0 ]]; then
+            H_PREEMPT_SEEN_AT=$H_ELAPSED
+            echo "hotline: a new prompt arrived in the callee's session after ours — it may be a redirect of this same work order, so waiting ${PREEMPT_GRACE}s for a STATUS naming call_id=$CALL_ID before giving up." >&2
+          fi
+          if [[ $((H_ELAPSED - H_PREEMPT_SEEN_AT)) -ge $PREEMPT_GRACE ]]; then
+            herdr_preempt_exit
+          fi
           ;;
         11)                       # nothing in the transcript carries the nonce yet
           # cmux answers "unsubmitted or merely queued?" by reading the callee's
@@ -1028,6 +1058,8 @@ if $HERDR_MODE; then
   if blocked_confirmed; then
     report_blocked "no terminal STATUS for call_id=$CALL_ID within the ${TIMEOUT}s budget ($ALL_CANDIDATES)"
   fi
+  # Budget gone mid-grace: the last thing we knew was a preemption — report that.
+  if [[ $H_PREEMPT_SEEN_AT -ge 0 ]]; then herdr_preempt_exit; fi
 
   {
     if $SUBMIT_UNCONFIRMED; then
@@ -1184,7 +1216,11 @@ if $CMUX_MODE; then
       echo "Preempting prompt: $PREEMPT_TEXT"
       echo "Surface: $surf · transcript: $TRANSCRIPT_PATH"
       echo "Our work order may well have completed anyway — the surface and session are left OPEN so you can check: read the transcript or look at the surface before re-dialing."
+      echo "If that prompt was a side note and the order is still running, re-run this script on the same call_dir to keep waiting (raise HOTLINE_PREEMPT_GRACE so the window outlasts the work); it sends nothing."
     } > "$CALL_DIR/error.txt"
+    # Resumable, not terminal: the verdict is a guess about a human's intent, and
+    # the caller may know better — it may have been their own side note.
+    record_waiter_timeout "mode=transcript preempted"
     touch "$CALL_DIR/done"
     # Keeps the surface, like exit 4 does and for the same reason: this verdict is
     # inferred from a human's typing, the message tells the caller to go look at the
