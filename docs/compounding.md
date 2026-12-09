@@ -128,7 +128,9 @@ review/PR time; the `publish-release` runbook runs that scan at ship time.
   waiter, not the call; verdict-on-sight reports failure on calls that then
   complete unheard. Wait (bounded) for the evidence only the other side can
   produce — e.g. the callee's next nonce-stamped STATUS — and let that decide.
-  (claude-plugins-mrpi, -tyaj)
+  Apply it in every transport branch that reads the same observation: the window
+  shipped for cmux only, and herdr (every `--remote` call) kept exiting on sight.
+  (claude-plugins-mrpi, -tyaj, -hf8y)
 - **A waiter gives each way a callee stops without answering its own exit, never the
   timeout.** A callee parked on a human prompt, or whose turn died on an API error,
   reads as a long turn, so the wait spends its whole budget and reports a timeout a
