@@ -120,8 +120,53 @@ t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
 store "$t/rhome" "$(offer "$SID" $((NOW_MS + 10)) "muted")"
 printf '{"enabledPlugins":{"cc-plugin-you-should-know@builtin":false}}\n' > "$t/rhome/.claude/settings.json"
 wait_on "$t" "$CD"
-[[ "$OUT" == "$(jq -c . "$CD/response.json")" ]] && ! jq -e 'has("you_should_know")' <<<"$OUT" >/dev/null
+[[ "$OUT" == "$(jq -c . "$CD/response.json")" ]] && ! jq -e 'has("you_should_know") or has("you_should_know_broken")' <<<"$OUT" >/dev/null
 check "the mod disabled in the BOX's settings.json → quiet" $? "out=$OUT"
+
+# The key read as enabledPlugins' own, not matched anywhere in the file: a false
+# under another key leaves the mod on.
+t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
+store "$t/rhome" "$(offer "$SID" $((NOW_MS + 10)) "still on")"
+printf '{"enabledPlugins":{"cc-plugin-you-should-know@builtin":true},\n "notes":{"cc-plugin-you-should-know@builtin": false}}\n' > "$t/rhome/.claude/settings.json"
+wait_on "$t" "$CD"
+[[ "$(jq -r '.you_should_know[0].line' <<<"$OUT")" == "still on" ]] && ! jq -e 'has("you_should_know_broken")' <<<"$OUT" >/dev/null
+check "…read from enabledPlugins on the box, not grepped from anywhere in the file" $? "out=$OUT"
+
+# The box's login shell is not the command's shell.
+t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
+mkdir -p "$t/rhome/.claude/plugins/store"
+wait_on "$t" "$CD" SSH_STUB_FAILGLOB=1
+[[ $RC -eq 0 && "$OUT" == "$(jq -c . "$CD/response.json")" ]] && ! jq -e 'has("you_should_know") or has("you_should_know_broken")' <<<"$OUT" >/dev/null
+check "a login shell that aborts on an unmatched glob (zsh), no store → quiet, not _broken" $? "out=$OUT"
+store "$t/rhome" "$(offer "$SID" $((NOW_MS + 10)) "under zsh")"
+wait_on "$t" "$CD" SSH_STUB_FAILGLOB=1
+[[ "$(jq -r '.you_should_know[0].line' <<<"$OUT")" == "under zsh" ]]
+check "…and with a store, its note is relayed" $? "out=$OUT"
+
+t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
+store "$t/rhome" "$(offer "$SID" $((NOW_MS + 10)) "muted")"
+printf '{"enabledPlugins":{"cc-plugin-you-should-know@builtin":false}}\n' > "$t/rhome/.claude/settings.json"
+wait_on "$t" "$CD" SSH_STUB_BANNER="Welcome to the box"
+[[ "$OUT" == "$(jq -c . "$CD/response.json")" ]] && ! jq -e 'has("you_should_know") or has("you_should_know_broken")' <<<"$OUT" >/dev/null
+check "a shell banner before the output, mod off on the box → still quiet" $? "out=$OUT"
+rm "$t/rhome/.claude/settings.json"
+wait_on "$t" "$CD" SSH_STUB_BANNER="Welcome to the box"
+[[ "$(jq -r '.you_should_know[0].line' <<<"$OUT")" == muted ]] && ! jq -e 'has("you_should_know_broken")' <<<"$OUT" >/dev/null
+check "…and with the mod on, the note behind the banner is relayed" $? "out=$OUT"
+
+# The box's clock an hour ahead: the seed is this machine's, shownAt the box's.
+t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
+mkdir -p "$t/rbin"
+printf '#!/usr/bin/env bash\nif [[ "$1" == +%%s ]]; then echo $(( $(command -p date +%%s) + 3600 )); else exec command -p date "$@"; fi\n' > "$t/rbin/date"
+chmod +x "$t/rbin/date"
+store "$t/rhome" "$(offer "$SID" $((NOW_MS + 3600000 - 60000)) "shown on the box a minute BEFORE the dial")"
+wait_on "$t" "$CD" SSH_STUB_PATH="$t/rbin"
+[[ $RC -eq 0 ]] && ! jq -e 'has("you_should_know") or has("you_should_know_broken")' <<<"$OUT" >/dev/null
+check "a box clock 1h ahead: a note shown before the dial (box time) is not relayed" $? "out=$OUT"
+store "$t/rhome" "$(offer "$SID" $((NOW_MS + 3600000 + 60000)) "after the dial, box time")"
+wait_on "$t" "$CD" SSH_STUB_PATH="$t/rbin"
+[[ "$(jq -c '[.you_should_know[].line]' <<<"$OUT")" == '["after the dial, box time"]' ]]
+check "…and one shown after it is" $? "out=$OUT"
 
 echo ""
 echo "call-status, remote callee:"

@@ -145,30 +145,92 @@ _ysk_bounded() { # <cmd...> → its stdout; exits YSK_TIMED_OUT when killed at t
 # herdr-remote.sh fetches the store files as a base64 tar — text, because
 # hotline_remote_run captures stdout in a variable, and a tar, because the reader
 # picks the newest store by mtime and the full-store canary compares it. Of the
-# box's settings.json only a `ysk-off` line comes back (the mod explicitly off):
-# the file can carry secrets in its env block, and that key is all the reader uses.
-# base64 never emits a line with '-', so the marker cannot be mistaken for data.
+# box's settings.json only a `ysk-off` line comes back (the mod explicitly off in
+# enabledPlugins, parsed on the box with python3 or jq, else grepped): the file
+# can carry secrets in its env block, and that key is all the reader uses.
+# The command runs under `sh -c`, never the box's login shell as such (zsh aborts
+# on a glob with no match), and its output is framed by YSK_REMOTE_BEGIN/END, so
+# a startup banner before it is skipped and a cut-off read is caught. base64 never
+# emits '@' or '-', so neither the frame nor a marker line can be read as data.
+# COPYFILE_DISABLE keeps a macOS box's tar from adding ._ xattr members.
 # They are unpacked into a per-run scratch HOME in the call dir, never this
-# machine's store dir, and the unchanged reader runs against it. The hop's budget
-# is the read deadline, so an unreachable box costs one deadline, not ssh's 60s.
+# machine's store dir, and the unchanged reader runs against it. The hop, the
+# unpack and the reader share ONE read deadline (_ysk_bounded around all three),
+# so `done` or a follow-up waits at most HOTLINE_YSK_READ_TIMEOUT, not ssh's 60s.
+# The hop gets 80% of it, so a slow box fails with the hop's own diagnostic
+# (a Tailscale check URL, say) rather than the outer kill's.
 # The canary reads the waiter's transcript mirror (remote_transcript.jsonl), so it
 # needs no second hop; with no mirror yet it has no opportunities to count.
-YSK_REMOTE_CMD='cd "$HOME/.claude" 2>/dev/null || exit 0; grep -q "\"cc-plugin-you-should-know@builtin\"[[:space:]]*:[[:space:]]*false" settings.json 2>/dev/null && echo ysk-off; set --; for f in plugins/store/cc-plugin-you-should-know_builtin-*.json; do [ -f "$f" ] && set -- "$@" "$f"; done; [ $# -eq 0 ] || tar cf - "$@" | base64'
-_ysk_fetch_remote() { # <ssh-target> <scratch-home> → 0, or 1 with the reason on stdout
+#
+# Clocks: the seed is this machine's time, shownAt the box's. The same hop reads
+# the box's clock, and a box more than 2s outside the hop's window gets the seed
+# translated to its time; within that, skew is below the seed's own resolution.
+YSK_REMOTE_BEGIN=@@hotline-ysk-begin@@
+YSK_REMOTE_END=@@hotline-ysk-end@@
+# One line on purpose: csh-family login shells reject a newline inside quotes.
+YSK_REMOTE_SH='echo '"$YSK_REMOTE_BEGIN"'; echo "now $(date +%s)"; '\
+'if cd "$HOME/.claude" 2>/dev/null; then '\
+'off=; if [ -f settings.json ]; then '\
+'if command -v python3 >/dev/null 2>&1; then off=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); e=d.get(\"enabledPlugins\") if isinstance(d, dict) else None; print(\"off\" if isinstance(e, dict) and e.get(\"cc-plugin-you-should-know@builtin\") is False else \"on\")" settings.json 2>/dev/null); '\
+'elif command -v jq >/dev/null 2>&1; then off=$(jq -r "if (.enabledPlugins | type) == \"object\" and .enabledPlugins[\"cc-plugin-you-should-know@builtin\"] == false then \"off\" else \"on\" end" settings.json 2>/dev/null); '\
+'else grep -q "\"cc-plugin-you-should-know@builtin\"[[:space:]]*:[[:space:]]*false" settings.json 2>/dev/null && off=off; fi; fi; '\
+'[ "$off" = off ] && echo ysk-off; '\
+'set --; if cd plugins/store 2>/dev/null; then for f in cc-plugin-you-should-know_builtin-*.json; do [ -f "$f" ] && set -- "$@" "$f"; done; fi; '\
+'if [ $# -gt 0 ]; then COPYFILE_DISABLE=1 tar cf - "$@" | base64; else echo ysk-none; fi; '\
+'else echo ysk-none; fi; echo '"$YSK_REMOTE_END"
+# → "ok <box clock skew, s>" then the framed lines (ysk-off?, then ysk-none or
+# base64), or "err <reason>". Always exits 0: the reason is the answer.
+_ysk_fetch_remote() { # <ssh-target>
   (
     declare -F hotline_remote_run >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/herdr-remote.sh"
-    HOTLINE_HERDR_REMOTE="$1" HOTLINE_REMOTE_HOP_BUDGET="$YSK_READ_TIMEOUT"
-    hotline_remote_run "$YSK_REMOTE_CMD" || { printf '%s' "$HOTLINE_REMOTE_ERR"; exit 1; }
-    mkdir -p "$2/.claude" || exit 1
-    local out="$HOTLINE_REMOTE_OUT"
-    if [[ "${out%%$'\n'*}" == ysk-off ]]; then
-      printf '{"enabledPlugins":{"cc-plugin-you-should-know@builtin":false}}\n' > "$2/.claude/settings.json"
-      out=${out#ysk-off}; out=${out#$'\n'}
+    HOTLINE_HERDR_REMOTE="$1"
+    HOTLINE_REMOTE_HOP_BUDGET=$(awk -v t="$YSK_READ_TIMEOUT" 'BEGIN { printf "%.2f", t * 0.8 }')
+    local t0 t1 body now skew=0
+    t0=$(date +%s)
+    hotline_remote_run "sh -c $(hotline_remote_shquote "$YSK_REMOTE_SH")" \
+      || { printf 'err %s\n' "$HOTLINE_REMOTE_ERR"; exit 0; }
+    t1=$(date +%s)
+    body=$(printf '%s\n' "$HOTLINE_REMOTE_OUT" | awk -v b="$YSK_REMOTE_BEGIN" -v e="$YSK_REMOTE_END" '
+      { sub(/\r$/, "") } in_ && $0 == e { done_ = 1; exit } in_ { print } $0 == b { in_ = 1 }
+      END { if (!done_) exit 3 }') \
+      || { printf 'err the output from %s was cut off or not framed by %s … %s\n' "$1" "$YSK_REMOTE_BEGIN" "$YSK_REMOTE_END"; exit 0; }
+    now=${body%%$'\n'*}; now=${now#now }
+    if [[ "$now" =~ ^[0-9]+$ ]] && (( now < t0 - 2 || now > t1 + 2 )); then
+      skew=$(( now - (t0 + t1) / 2 ))
     fi
-    [[ -n "$out" ]] || exit 0
-    printf '%s\n' "$out" | base64 -d 2>/dev/null | tar xf - -C "$2/.claude" 2>/dev/null \
-      || { printf 'could not unpack the store fetched from %s' "$1"; exit 1; }
+    printf 'ok %s\n' "$skew"
+    [[ "$body" == *$'\n'* ]] && printf '%s\n' "${body#*$'\n'}"
+    exit 0
   )
+}
+# Unpacks _ysk_fetch_remote's answer into <scratch-home>/.claude.
+# → 0, or 1 with the reason on stdout.
+_ysk_unpack_remote() { # <payload-file> <scratch-home> <ssh-target>
+  local p="$1" h="$2" body
+  mkdir -p "$h/.claude/plugins/store" || { printf 'could not create %s' "$h/.claude/plugins/store"; return 1; }
+  body=$(tail -n +2 "$p")
+  if [[ "${body%%$'\n'*}" == ysk-off ]]; then
+    printf '{"enabledPlugins":{"cc-plugin-you-should-know@builtin":false}}\n' > "$h/.claude/settings.json"
+    body=${body#ysk-off}; body=${body#$'\n'}
+  fi
+  [[ "$body" == ysk-none ]] && return 0
+  printf '%s\n' "$body" | base64 -d 2>/dev/null | tar xf - -C "$h/.claude/plugins/store" 2>/dev/null \
+    || { printf 'could not unpack the store fetched from %s' "$3"; return 1; }
+}
+# The remote read: fetch, unpack, then the unchanged reader against the scratch
+# HOME. Prints the reader's JSON; on a failed fetch or unpack, the reason in
+# <scratch-home>/reason and exit 3 (the reader itself never exits 3).
+_ysk_remote_read() { # <call-dir> <ssh-target> <scratch-home> <callee-session-id> <seed-ms>
+  local d="$1" target="$2" h="$3" status skew reason args=()
+  _ysk_fetch_remote "$target" > "$h/payload"
+  : > "$h/fetched"
+  read -r status skew < "$h/payload"
+  if [[ "$status" != ok ]]; then printf '%s' "${skew:-no answer from the fetch}" > "$h/reason"; return 3; fi
+  [[ "$skew" =~ ^-?[0-9]+$ ]] || skew=0
+  reason=$(_ysk_unpack_remote "$h/payload" "$h" "$target") || { printf '%s' "$reason" > "$h/reason"; return 3; }
+  args=(--session "$4" --since "$(( $5 + skew * 1000 ))")
+  [[ -s "$d/remote_transcript.jsonl" ]] && args+=(--transcript "$d/remote_transcript.jsonl")
+  HOME="$h" bash "${BASH_SOURCE[0]}" "${args[@]}"
 }
 
 # Prints {"notes":[every note collected for this call],"broken":…}; prints
@@ -178,7 +240,7 @@ _ysk_fetch_remote() { # <ssh-target> <scratch-home> → 0, or 1 with the reason 
 # YSK_READ_FAILED. A remote fetch that failed prints them with the reason as
 # `broken` and returns YSK_READ_FAILED: the store was not looked at.
 ysk_relay() { # <call-dir> <callee-session-id>
-  local d="$1" sid="$2" since kind cwd out args=() f lock broken rc=0 target rh reason
+  local d="$1" sid="$2" since kind cwd out args=() f lock broken rc=0 target rh reason=""
   [[ -n "$sid" && -s "$d/$YSK_MARK_FILE" ]] || return 0
   kind=$(tr -d "[:space:]" 2>/dev/null < "$d/agent_kind.txt")
   [[ "${kind:-claude}" == claude ]] || return 0
@@ -190,12 +252,15 @@ ysk_relay() { # <call-dir> <callee-session-id>
     rh=$(mktemp -d "$d/ysk_remote.XXXXXX") || rh=""
     if [[ -z "$rh" ]]; then
       reason="could not create a scratch dir in $d for the store fetched from $target"
-    elif reason=$(_ysk_fetch_remote "$target" "$rh"); then
-      reason=""
-      [[ -s "$d/remote_transcript.jsonl" ]] && args+=(--transcript "$d/remote_transcript.jsonl")
-      out=$(_ysk_bounded env HOME="$rh" bash "${BASH_SOURCE[0]}" "${args[@]}") || { rc=$?; out=""; }
+    else
+      out=$(_ysk_bounded _ysk_remote_read "$d" "$target" "$rh" "$sid" "$since") || rc=$?
+      if (( rc == 3 )); then
+        reason=$(cat "$rh/reason" 2>/dev/null); reason=${reason:-the fetch failed without a reason}
+      elif (( rc == YSK_TIMED_OUT )) && [[ ! -e "$rh/fetched" ]]; then
+        reason="ssh to $target timed out (the hop and the read share HOTLINE_YSK_READ_TIMEOUT=${YSK_READ_TIMEOUT}s)"
+      fi
+      rm -rf "$rh"
     fi
-    [[ -n "$rh" ]] && rm -rf "$rh"
     if [[ -n "$reason" ]]; then
       out=$(jq -nc --arg r "maybe the you-should-know relay is broken: reading the store on $target: $reason" '{notes:[], broken:$r}')
       rc=$YSK_READ_FAILED

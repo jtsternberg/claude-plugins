@@ -539,6 +539,14 @@ if [[ "${SSH_STUB_TAILSCALE:-}" == "1" ]]; then
 fi
 [[ -n "${SSH_STUB_SLEEP:-}" ]] && sleep "$SSH_STUB_SLEEP"
 [[ -z "$CMD" ]] && exit 0
+# A login shell's startup chatter on stdout, before the command's own output.
+[[ -n "${SSH_STUB_BANNER:-}" ]] && printf '%s\n' "$SSH_STUB_BANNER"
+# The box's whole stdout replaced by a file's bytes: output no real command makes.
+if [[ -n "${SSH_STUB_OUTPUT_FILE:-}" ]]; then cat "$SSH_STUB_OUTPUT_FILE"; exit 0; fi
+# Tools found first on the box's PATH (a skewed `date`, say).
+[[ -n "${SSH_STUB_PATH:-}" ]] && export PATH="$SSH_STUB_PATH:$PATH"
+# A login shell that aborts on a glob with no match, as zsh does by default.
+[[ "${SSH_STUB_FAILGLOB:-}" == "1" ]] && shopt -s failglob
 [[ "${SSH_STUB_NO_HERDR:-}" == "1" ]] && PATH="/usr/bin:/bin"
 [[ -n "${SSH_STUB_HOME:-}" ]] && export HOME="$SSH_STUB_HOME"
 if [[ "${SSH_STUB_NO_CLAUDE:-}" == "1" || "${SSH_STUB_NO_CODEX:-}" == "1" ]]; then
