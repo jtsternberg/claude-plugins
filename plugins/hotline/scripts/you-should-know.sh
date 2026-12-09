@@ -203,19 +203,45 @@ _ysk_fetch_remote() { # <ssh-target>
     exit 0
   )
 }
-# Unpacks _ysk_fetch_remote's answer into <scratch-home>/.claude.
+# Unpacks _ysk_fetch_remote's answer into <scratch-home>/.claude. Output no
+# healthy box sends is broken, never "no store": the box says ysk-none for that.
+# Each step is checked on its own, because a pipeline's status is its last
+# command's and bsdtar exits 0 on empty input. Only regular files named like a
+# store file, at the archive root, are unpacked: a symlink member so named would
+# have the reader read a file on THIS machine.
 # → 0, or 1 with the reason on stdout.
+YSK_STORE_MEMBER_RE='^cc-plugin-you-should-know_builtin-[A-Za-z0-9._-]+\.json$'
 _ysk_unpack_remote() { # <payload-file> <scratch-home> <ssh-target>
-  local p="$1" h="$2" body
-  mkdir -p "$h/.claude/plugins/store" || { printf 'could not create %s' "$h/.claude/plugins/store"; return 1; }
+  local p="$1" h="$2" body tarf="$2/store.tar" names types n l s="$2/.claude/plugins/store"
+  mkdir -p "$s" || { printf 'could not create %s' "$s"; return 1; }
   body=$(tail -n +2 "$p")
   if [[ "${body%%$'\n'*}" == ysk-off ]]; then
     printf '{"enabledPlugins":{"cc-plugin-you-should-know@builtin":false}}\n' > "$h/.claude/settings.json"
     body=${body#ysk-off}; body=${body#$'\n'}
   fi
   [[ "$body" == ysk-none ]] && return 0
-  printf '%s\n' "$body" | base64 -d 2>/dev/null | tar xf - -C "$h/.claude/plugins/store" 2>/dev/null \
-    || { printf 'could not unpack the store fetched from %s' "$3"; return 1; }
+  [[ -n "$body" ]] || { printf '%s sent neither a store nor ysk-none' "$3"; return 1; }
+  printf '%s\n' "$body" | base64 -d > "$tarf" 2>/dev/null \
+    || { printf 'the store from %s is not valid base64' "$3"; return 1; }
+  [[ -s "$tarf" ]] || { printf 'the store from %s decodes to nothing (not valid base64?)' "$3"; return 1; }
+  names=$(tar tf "$tarf" 2>/dev/null) && types=$(tar tvf "$tarf" 2>/dev/null) && [[ -n "$names" ]] \
+    || { printf 'the store from %s is not a readable tar archive' "$3"; return 1; }
+  [[ "$(wc -l <<<"$names")" == "$(wc -l <<<"$types")" ]] \
+    || { printf 'refused the store from %s: its member listing does not line up' "$3"; return 1; }
+  while IFS= read -r n; do
+    [[ "$n" =~ $YSK_STORE_MEMBER_RE ]] || { printf 'refused the store from %s: unexpected member %q' "$3" "$n"; return 1; }
+  done <<<"$names"
+  while IFS= read -r l; do
+    [[ "$l" == -* && "$l" != *" link to "* && "$l" != *" -> "* ]] \
+      || { printf 'refused the store from %s: not a regular file: %s' "$3" "$l"; return 1; }
+  done <<<"$types"
+  tar xf "$tarf" -C "$s" 2>/dev/null || { printf 'could not unpack the store fetched from %s' "$3"; return 1; }
+  rm -f "$tarf"
+  for n in "$s"/* "$s"/.[!.]*; do
+    [[ -e "$n" || -L "$n" ]] || continue
+    [[ -f "$n" && ! -L "$n" && "${n##*/}" =~ $YSK_STORE_MEMBER_RE ]] \
+      || { rm -rf "$s"; printf 'refused the store from %s: unpacked %q' "$3" "${n##*/}"; return 1; }
+  done
 }
 # The remote read: fetch, unpack, then the unchanged reader against the scratch
 # HOME. Prints the reader's JSON; on a failed fetch or unpack, the reason in

@@ -168,6 +168,44 @@ wait_on "$t" "$CD" SSH_STUB_PATH="$t/rbin"
 [[ "$(jq -c '[.you_should_know[].line]' <<<"$OUT")" == '["after the dial, box time"]' ]]
 check "…and one shown after it is" $? "out=$OUT"
 
+# Output no healthy box sends: each must read as broken, never as "no store".
+box_says() { # <scratch> <file> <framed body lines...> → the box's whole stdout
+  local t="$1" f="$2"; shift 2
+  { echo "@@hotline-ysk-begin@@"; echo "now $(date +%s)"; printf '%s\n' "$@"; echo "@@hotline-ysk-end@@"; } > "$f"
+}
+expect_broken() { # <label> <scratch> <unused> <pattern> <box-output-file> — a fresh call dir each
+  CD=$(mk_call "$2" "tester@no-such-box.invalid")
+  wait_on "$2" "$CD" SSH_STUB_OUTPUT_FILE="$5"
+  [[ $RC -eq 0 && "$(jq -r '.you_should_know_broken' <<<"$OUT")" == "maybe the you-should-know relay is broken"*$4* ]] \
+    && ! jq -e 'has("you_should_know")' <<<"$OUT" >/dev/null && ! ls -d "$CD"/ysk_remote.* >/dev/null 2>&1
+  check "$1" $? "out=$OUT"
+}
+t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
+box_says "$t" "$t/out" '!!!notb64'
+expect_broken "corrupt base64 from the box → _broken, not quiet" "$t" "$CD" "base64" "$t/out"
+box_says "$t" "$t/out" "$(printf 'not a tar' | base64)"
+expect_broken "base64 that is not a tar archive → _broken" "$t" "$CD" "tar" "$t/out"
+box_says "$t" "$t/out"
+expect_broken "a frame with neither a store nor ysk-none → _broken" "$t" "$CD" "neither" "$t/out"
+printf '@@hotline-ysk-begin@@\nnow %s\n%s\n' "$(date +%s)" "$(printf 'cut' | base64)" > "$t/out"
+expect_broken "output cut off before the end marker → _broken" "$t" "$CD" "cut off" "$t/out"
+
+# Only regular store files at the archive root are unpacked. A symlink named like
+# a store file would make the reader read a file on THIS machine.
+t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
+mkdir -p "$t/evil"
+ln -s "$t/home/.claude/plugins/store/cc-plugin-you-should-know_builtin-abc123.json" "$t/evil/cc-plugin-you-should-know_builtin-zzz.json"
+box_says "$t" "$t/out" "$(cd "$t/evil" && COPYFILE_DISABLE=1 tar cf - cc-plugin-you-should-know_builtin-zzz.json | base64)"
+expect_broken "a symlink member named like a store file → refused, _broken, nothing relayed" "$t" "$CD" "refused" "$t/out"
+rm -rf "$t/evil"; mkdir -p "$t/evil/sub"
+offer "$SID" $((NOW_MS + 10)) "smuggled" > "$t/evil/sub/cc-plugin-you-should-know_builtin-a.json"
+box_says "$t" "$t/out" "$(cd "$t/evil" && COPYFILE_DISABLE=1 tar cf - sub | base64)"
+expect_broken "a directory member (store files below the root) → refused" "$t" "$CD" "refused" "$t/out"
+rm -rf "$t/evil"; mkdir -p "$t/evil"
+offer "$SID" $((NOW_MS + 10)) "extra" > "$t/evil/cc-plugin-you-should-know_builtin-a.json"; echo hi > "$t/evil/run.sh"
+box_says "$t" "$t/out" "$(cd "$t/evil" && COPYFILE_DISABLE=1 tar cf - cc-plugin-you-should-know_builtin-a.json run.sh | base64)"
+expect_broken "a member not named like a store file → refused" "$t" "$CD" "refused" "$t/out"
+
 echo ""
 echo "call-status, remote callee:"
 CALL_STATUS="$HOTLINE_DIR/skills/call-status/scripts/call-status.sh"
