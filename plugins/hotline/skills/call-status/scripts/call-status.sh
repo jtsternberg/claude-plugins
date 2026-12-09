@@ -4,7 +4,7 @@
 #
 # It runs the shared registry reader at <plugin>/scripts/call-registry.mjs — the
 # same one the switchboard server uses: no registry writes, no switchboard process
-# or browser. The one other thing it does is relay each local Claude callee's
+# or browser. The one other thing it does is relay each Claude callee's
 # "You should know" notes (additive `you_should_know` / `you_should_know_broken`),
 # which reads the mod's store and that callee's transcript and collects new notes
 # into its last call dir's you_should_know.jsonl, so a note seen here is kept.
@@ -111,9 +111,11 @@ ysk_late_cached() { # <call-dir> <sid> → ysk_late's output
   # A read that overran its bound or failed still prints the collected, unshown
   # notes, but read nothing, so it is not cached: a cached blind read would hide
   # the store's note until the entry or the dir changed.
+  # A remote dir's failed fetch IS cached, for its key's time bucket only: else an
+  # unreachable box would cost a read deadline per dir on every poll.
   out=$(HOTLINE_YSK_LOCK_TRIES=3 ysk_late "$d" "$sid" 2>/dev/null) || rc=$?
   printf '%s' "$out"
-  [[ -n "$world" && $rc -eq 0 ]] || return 0
+  [[ -n "$world" ]] && { (( rc == 0 )) || [[ $rc -eq $YSK_READ_FAILED && "$world" == *" remote="* ]]; } || return 0
   dirk=$(ysk_key_dir "$d")
   { printf '%s\n%s\n%s\n' "$world" "$dirk" "$out" > "$d/$YSK_STATUS_CACHE.$$" \
       && mv -f "$d/$YSK_STATUS_CACHE.$$" "$d/$YSK_STATUS_CACHE"; } 2>/dev/null

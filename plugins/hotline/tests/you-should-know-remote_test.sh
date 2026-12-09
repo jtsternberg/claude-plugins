@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# =============================================================================
+# you-should-know.sh for a remote (--remote) callee: the mod's store lives on the
+# other box, so the relay fetches it over the same ssh hop herdr-remote.sh makes.
+#
+# The "remote box" is the harness's ssh stub with SSH_STUB_HOME pointed at a
+# scratch dir that is NOT the local scratch HOME, and the local HOME holds a store
+# with a DIFFERENT note for the same session: a relay that read this machine's
+# store instead of the box's would relay the wrong line, not just no line.
+# =============================================================================
+set -u
+# shellcheck source=lib/herdr-transport-harness.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/herdr-transport-harness.sh"
+READER="$HOTLINE_DIR/scripts/you-should-know.sh"
+SID="11111111-2222-4333-8444-555555555555"
+NOW_MS=$(( $(date +%s) * 1000 ))
+
+offer() { # <session> <shownAt> <line> → a store document holding one offer
+  jq -nc --arg s "$1" --argjson at "$2" --arg l "$3" \
+    '{known:[], seen:[], looksToSkip:0, typedPastInARow:0,
+      sessions:[{id:$s, tag:"Heads up", view:{kind:"offer", line:$l, explanation:"why", shownAt:$at}}]}'
+}
+store() { # <home> <json>
+  mkdir -p "$1/.claude/plugins/store"
+  printf '%s\n' "$2" > "$1/.claude/plugins/store/cc-plugin-you-should-know_builtin-abc123.json"
+}
+ysk_env() { # → scratch with an ssh stub, a local home and a separate remote home
+  local t; t=$(mktemp -d "$ROOT/ysk-XXXXXX")
+  mkdir -p "$t/bin" "$t/home" "$t/rhome" "$t/calls"
+  make_ssh_stub "$t/bin"
+  store "$t/home" "$(offer "$SID" $((NOW_MS + 10)) "from THIS machine's store")"
+  printf '%s' "$t"
+}
+mk_call() { # <scratch> [remote-target] → a finished call dir
+  local d; d=$(mktemp -d "$1/calls/call-XXXXXX")
+  jq -nc --arg s "$SID" '{session_id:$s, response:"the answer"}' > "$d/response.json"
+  touch "$d/done"; echo claude > "$d/agent_kind.txt"; echo /remote/cwd > "$d/cwd.txt"
+  [[ -n "${2:-}" ]] && printf '%s\n' "$2" > "$d/remote_target.txt"
+  printf '%s\n' "$NOW_MS" > "$d/you_should_know_since.txt"
+  printf '%s' "$d"
+}
+# The waiter learns the target from remote_target.txt alone (HOTLINE_HERDR_REMOTE
+# is emptied), as it does in production.
+wait_on() { # <scratch> <call-dir> [env...]
+  local t="$1" d="$2"; shift 2
+  OUT=$(env PATH="$t/bin:$PATH" HOME="$t/home" SSH_LOG="$t/ssh.log" SSH_STUB_HOME="$t/rhome" \
+    HOTLINE_HERDR_REMOTE= HOTLINE_POLL_SLEEP=0.1 "$@" bash "$WAIT_RESPONSE" "$d" --timeout 10 2>"$t/err.txt"); RC=$?
+}
+late_on() { # <scratch> <call-dir> [env...] → LATE
+  local t="$1" d="$2"; shift 2
+  LATE=$(env PATH="$t/bin:$PATH" HOME="$t/home" SSH_LOG="$t/ssh.log" SSH_STUB_HOME="$t/rhome" "$@" \
+    bash -c 'source "$1"; ysk_late "$2" "$3"' _ "$READER" "$d" "$SID" 2>/dev/null)
+}
+
+echo ""
+echo "you-should-know relay, remote callee:"
+
+t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
+store "$t/rhome" "$(offer "$SID" $((NOW_MS + 10)) "from the box's store")"
+wait_on "$t" "$CD"
+[[ $RC -eq 0 && "$(jq -c '[.you_should_know[].line]' <<<"$OUT")" == '["from the box'"'"'s store"]' \
+   && "$(jq -r '.response' <<<"$OUT")" == "the answer" ]] && ! jq -e 'has("you_should_know_broken")' <<<"$OUT" >/dev/null
+check "an unread note in the box's store is relayed, not this machine's" $? "rc=$RC out=$OUT err=$(cat "$t/err.txt")"
+[[ "$(jq -r '.you_should_know[0].line' "$CD/response.json")" == "from the box's store" \
+   && "$(wc -l < "$CD/you_should_know.jsonl" | tr -d ' ')" == 1 \
+   && "$(jq -r .line "$CD/you_should_know_shown.jsonl" 2>/dev/null)" == "from the box's store" ]]
+check "…written to response.json, collected once, marked shown" $? \
+  "file=$(cat "$CD/response.json") collected=$(cat "$CD/you_should_know.jsonl" 2>/dev/null)"
+[[ "$(grep -c 'you-should-know' "$t/ssh.log")" == 1 ]] && grep -q '^tester@no-such-box.invalid :: ' "$t/ssh.log"
+check "…in ONE ssh hop to the recorded target" $? "ssh=$(cat "$t/ssh.log" 2>/dev/null)"
+grep -F -- '-o BatchMode=yes' "$t/ssh.log.argv" | grep -F -- '-o ControlPath=' | grep -qE -- '(^| )-n '
+check "…which carries the shared option set and -n" $? "argv=$(cat "$t/ssh.log.argv" 2>/dev/null)"
+! ls -d "$CD"/ysk_remote.* >/dev/null 2>&1 \
+  && [[ "$(jq -r '.sessions[0].view.line' "$t/home/.claude/plugins/store/cc-plugin-you-should-know_builtin-abc123.json")" == "from THIS machine's store" ]]
+check "…leaving no fetched copy behind and this machine's store untouched" $? "$(ls "$CD")"
+
+late_on "$t" "$CD"
+[[ -z "$LATE" ]]
+check "a second relay (follow-up dial / call-status) does not repeat it" $? "late=$LATE"
+wait_on "$t" "$CD"
+[[ "$(wc -l < "$CD/you_should_know.jsonl" | tr -d ' ')" == 1 ]]
+check "…and a second waiter run does not collect it twice" $? "collected=$(cat "$CD/you_should_know.jsonl")"
+
+t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
+store "$t/rhome" "$(offer "$SID" $((NOW_MS + 10)) "unreachable")"
+wait_on "$t" "$CD" SSH_STUB_FAIL=1
+[[ $RC -eq 0 && "$(jq -r '.you_should_know_broken' <<<"$OUT")" == "maybe the you-should-know relay is broken"*"Could not resolve hostname"* \
+   && "$(jq -r '.response' <<<"$OUT")" == "the answer" ]] && ! jq -e 'has("you_should_know")' <<<"$OUT" >/dev/null
+check "an ssh failure → you_should_know_broken naming the reason, exit 0" $? "rc=$RC out=$OUT"
+[[ ! -e "$CD/you_should_know_shown.jsonl" ]]
+check "…nothing marked shown" $?
+wait_on "$t" "$CD"
+[[ "$(jq -r '.you_should_know[0].line' <<<"$OUT")" == unreachable ]] && ! jq -e 'has("you_should_know_broken")' <<<"$OUT" >/dev/null
+check "…and once the box answers, the note is relayed and the _broken field cleared" $? "out=$OUT"
+
+t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
+store "$t/rhome" "$(offer "$SID" $((NOW_MS + 10)) "slow")"
+S0=$(date +%s)
+wait_on "$t" "$CD" SSH_STUB_SLEEP=20 HOTLINE_YSK_READ_TIMEOUT=1
+EL=$(( $(date +%s) - S0 ))
+[[ $RC -eq 0 && $EL -le 6 && "$(jq -r '.you_should_know_broken' <<<"$OUT")" == *"timed out"* ]]
+check "a hung ssh is cut at HOTLINE_YSK_READ_TIMEOUT → _broken, the waiter not stalled" $? "rc=$RC elapsed=${EL}s out=$OUT"
+
+t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
+wait_on "$t" "$CD"
+[[ $RC -eq 0 && "$OUT" == "$(jq -c . "$CD/response.json")" ]] && ! jq -e 'has("you_should_know") or has("you_should_know_broken")' <<<"$OUT" >/dev/null
+check "no store on the box and no transcript → quiet, response byte-identical" $? "out=$OUT"
+
+# The canary reads the waiter's transcript mirror: no second hop.
+t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
+store "$t/rhome" "$(offer other-session 5000 "someone else")"
+{ printf '{"type":"user","message":{"content":"go"}}\n'
+  for i in 1 2 3 4 5 6 7 8; do printf '{"type":"assistant","message":{"id":"m%s"}}\n' "$i"; done; } > "$CD/remote_transcript.jsonl"
+wait_on "$t" "$CD"
+[[ "$(jq -r '.you_should_know_broken' <<<"$OUT")" == *"$SID"*"check opportunities"* && "$(grep -c . "$t/ssh.log")" == 1 ]]
+check "canary: an 8-step turn in the mirror, no entry in the box's store → _broken, one hop" $? \
+  "out=$OUT ssh=$(cat "$t/ssh.log" 2>/dev/null)"
+
+t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
+store "$t/rhome" "$(offer "$SID" $((NOW_MS + 10)) "muted")"
+printf '{"enabledPlugins":{"cc-plugin-you-should-know@builtin":false}}\n' > "$t/rhome/.claude/settings.json"
+wait_on "$t" "$CD"
+[[ "$OUT" == "$(jq -c . "$CD/response.json")" ]] && ! jq -e 'has("you_should_know")' <<<"$OUT" >/dev/null
+check "the mod disabled in the BOX's settings.json → quiet" $? "out=$OUT"
+
+echo ""
+echo "call-status, remote callee:"
+CALL_STATUS="$HOTLINE_DIR/skills/call-status/scripts/call-status.sh"
+cs_on() { # <scratch> <call-dir> [env...] → CS
+  local t="$1" d="$2" reg="$1/sessions"; shift 2
+  mkdir -p "$reg"
+  jq -n --arg cd "$d" --arg s "$SID" '{caller_session_id:"caller-r", caller:"/tmp/caller",
+    connections:{"/remote/cwd":{session_id:$s, mode:"work_order", started:1, last_contact:2,
+      exchange_count:1, last_call_dir:$cd}}}' > "$reg/caller-r.json"
+  CS=$(env PATH="$t/bin:$PATH" HOME="$t/home" SSH_LOG="$t/ssh.log" SSH_STUB_HOME="$t/rhome" \
+    HOTLINE_SESSIONS_DIR="$reg" "$@" bash "$CALL_STATUS" 2>/dev/null)
+}
+t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
+store "$t/rhome" "$(offer "$SID" $((NOW_MS + 10)) "late on the box")"
+cs_on "$t" "$CD"; cs_on "$t" "$CD"
+[[ "$(jq -c '.you_should_know | map(.line)' <<<"$CS")" == '["late on the box"]' && "$(grep -c . "$t/ssh.log")" == 1 \
+   && ! -e "$CD/you_should_know_shown.jsonl" ]]
+check "a late note on the box rides the record; a second poll reuses the cached answer (one hop)" $? \
+  "cs=$CS ssh=$(cat "$t/ssh.log" 2>/dev/null)"
+t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
+cs_on "$t" "$CD" SSH_STUB_FAIL=1; cs_on "$t" "$CD" SSH_STUB_FAIL=1
+[[ "$(jq -r '.you_should_know_broken' <<<"$CS")" == *"Could not resolve hostname"* && "$(grep -c . "$t/ssh.log")" == 1 ]]
+check "an unreachable box → _broken on the record, cached for the bucket (one hop for two polls)" $? \
+  "cs=$CS ssh=$(cat "$t/ssh.log" 2>/dev/null)"
+
+echo ""
+echo "you-should-know relay, local callee (unchanged):"
+t=$(ysk_env); CD=$(mk_call "$t")
+wait_on "$t" "$CD"
+[[ "$(jq -r '.you_should_know[0].line' <<<"$OUT")" == "from THIS machine's store" && ! -e "$t/ssh.log" ]]
+check "a local call reads this machine's store and makes no ssh hop" $? "out=$OUT ssh=$(cat "$t/ssh.log" 2>/dev/null)"
+
+herdr_suite_finish

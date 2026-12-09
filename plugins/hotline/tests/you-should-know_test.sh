@@ -416,9 +416,7 @@ check "a store that reads again → the stale _broken field leaves response.json
 h=$(new_home); CD=$(mk_call "$h"); echo codex > "$CD/agent_kind.txt"; store "$h" a "$(offer "$SID" $((NOW_MS + 10)))"
 wait_on "$h" "$CD"; [[ "$OUT" == "$(jq -c . "$CD/response.json")" ]]
 check "a Codex callee is never read" $? "out=$OUT"
-h=$(new_home); CD=$(mk_call "$h"); echo box > "$CD/remote_target.txt"; store "$h" a "$(offer "$SID" $((NOW_MS + 10)))"
-wait_on "$h" "$CD"; [[ "$OUT" == "$(jq -c . "$CD/response.json")" ]]
-check "a remote callee is never read (its store is on another machine)" $? "out=$OUT"
+# Remote callees (the store fetched over ssh): you-should-know-remote_test.sh.
 
 echo
 echo "$PASS passed, $FAIL failed"

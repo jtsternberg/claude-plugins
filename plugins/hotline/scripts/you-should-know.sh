@@ -140,23 +140,72 @@ _ysk_bounded() { # <cmd...> → its stdout; exits YSK_TIMED_OUT when killed at t
   ) 2>/dev/null
 }
 
+# A remote (--remote) callee's store is on its box, under that box's default
+# config dir (remote dials refuse HOTLINE_CLAUDE_CONFIG_DIR). One hop through
+# herdr-remote.sh fetches the store files as a base64 tar — text, because
+# hotline_remote_run captures stdout in a variable, and a tar, because the reader
+# picks the newest store by mtime and the full-store canary compares it. Of the
+# box's settings.json only a `ysk-off` line comes back (the mod explicitly off):
+# the file can carry secrets in its env block, and that key is all the reader uses.
+# base64 never emits a line with '-', so the marker cannot be mistaken for data.
+# They are unpacked into a per-run scratch HOME in the call dir, never this
+# machine's store dir, and the unchanged reader runs against it. The hop's budget
+# is the read deadline, so an unreachable box costs one deadline, not ssh's 60s.
+# The canary reads the waiter's transcript mirror (remote_transcript.jsonl), so it
+# needs no second hop; with no mirror yet it has no opportunities to count.
+YSK_REMOTE_CMD='cd "$HOME/.claude" 2>/dev/null || exit 0; grep -q "\"cc-plugin-you-should-know@builtin\"[[:space:]]*:[[:space:]]*false" settings.json 2>/dev/null && echo ysk-off; set --; for f in plugins/store/cc-plugin-you-should-know_builtin-*.json; do [ -f "$f" ] && set -- "$@" "$f"; done; [ $# -eq 0 ] || tar cf - "$@" | base64'
+_ysk_fetch_remote() { # <ssh-target> <scratch-home> → 0, or 1 with the reason on stdout
+  (
+    declare -F hotline_remote_run >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/herdr-remote.sh"
+    HOTLINE_HERDR_REMOTE="$1" HOTLINE_REMOTE_HOP_BUDGET="$YSK_READ_TIMEOUT"
+    hotline_remote_run "$YSK_REMOTE_CMD" || { printf '%s' "$HOTLINE_REMOTE_ERR"; exit 1; }
+    mkdir -p "$2/.claude" || exit 1
+    local out="$HOTLINE_REMOTE_OUT"
+    if [[ "${out%%$'\n'*}" == ysk-off ]]; then
+      printf '{"enabledPlugins":{"cc-plugin-you-should-know@builtin":false}}\n' > "$2/.claude/settings.json"
+      out=${out#ysk-off}; out=${out#$'\n'}
+    fi
+    [[ -n "$out" ]] || exit 0
+    printf '%s\n' "$out" | base64 -d 2>/dev/null | tar xf - -C "$2/.claude" 2>/dev/null \
+      || { printf 'could not unpack the store fetched from %s' "$1"; exit 1; }
+  )
+}
+
 # Prints {"notes":[every note collected for this call],"broken":…}; prints
-# nothing for a call this does not apply to (Codex, remote, or a call dir dialed
-# before seeds existed). Never fails its caller, except that a read that overran
-# or failed prints the collected notes alone and returns YSK_TIMED_OUT or
-# YSK_READ_FAILED.
+# nothing for a call this does not apply to (Codex, or a call dir dialed before
+# seeds existed). Never fails its caller, except that a read that overran or
+# failed prints the collected notes alone and returns YSK_TIMED_OUT or
+# YSK_READ_FAILED. A remote fetch that failed prints them with the reason as
+# `broken` and returns YSK_READ_FAILED: the store was not looked at.
 ysk_relay() { # <call-dir> <callee-session-id>
-  local d="$1" sid="$2" since kind cwd out args=() f lock broken rc=0
+  local d="$1" sid="$2" since kind cwd out args=() f lock broken rc=0 target rh reason
   [[ -n "$sid" && -s "$d/$YSK_MARK_FILE" ]] || return 0
   kind=$(tr -d "[:space:]" 2>/dev/null < "$d/agent_kind.txt")
-  [[ "${kind:-claude}" == claude && ! -s "$d/remote_target.txt" ]] || return 0
+  [[ "${kind:-claude}" == claude ]] || return 0
   since=$(tr -dc '0-9' < "$d/$YSK_MARK_FILE")
   [[ -n "$since" ]] || return 0
   args=(--session "$sid" --since "$since")
-  [[ -s "$d/claude_config_dir.txt" ]] && args+=(--config-dir "$(cat "$d/claude_config_dir.txt")")
-  [[ "$(tr -d "[:space:]" 2>/dev/null < "$d/transport.txt")" == headless ]] && args+=(--headless)
-  cwd=$(cat "$d/cwd.txt" 2>/dev/null)
-  out=$(_ysk_bounded _ysk_read "$cwd" "${args[@]}") || { rc=$?; out=""; }
+  target=$(tr -d '[:space:]' 2>/dev/null < "$d/remote_target.txt")
+  if [[ -n "$target" ]]; then
+    rh=$(mktemp -d "$d/ysk_remote.XXXXXX") || rh=""
+    if [[ -z "$rh" ]]; then
+      reason="could not create a scratch dir in $d for the store fetched from $target"
+    elif reason=$(_ysk_fetch_remote "$target" "$rh"); then
+      reason=""
+      [[ -s "$d/remote_transcript.jsonl" ]] && args+=(--transcript "$d/remote_transcript.jsonl")
+      out=$(_ysk_bounded env HOME="$rh" bash "${BASH_SOURCE[0]}" "${args[@]}") || { rc=$?; out=""; }
+    fi
+    [[ -n "$rh" ]] && rm -rf "$rh"
+    if [[ -n "$reason" ]]; then
+      out=$(jq -nc --arg r "maybe the you-should-know relay is broken: reading the store on $target: $reason" '{notes:[], broken:$r}')
+      rc=$YSK_READ_FAILED
+    fi
+  else
+    [[ -s "$d/claude_config_dir.txt" ]] && args+=(--config-dir "$(cat "$d/claude_config_dir.txt")")
+    [[ "$(tr -d "[:space:]" 2>/dev/null < "$d/transport.txt")" == headless ]] && args+=(--headless)
+    cwd=$(cat "$d/cwd.txt" 2>/dev/null)
+    out=$(_ysk_bounded _ysk_read "$cwd" "${args[@]}") || { rc=$?; out=""; }
+  fi
   (( rc == 0 || rc == YSK_TIMED_OUT )) || rc=$YSK_READ_FAILED
   if ! jq -e 'type == "object" and (.notes | type == "array") and has("broken")' <<<"$out" >/dev/null 2>&1; then
     out='{"notes":[],"broken":null}'
@@ -237,10 +286,21 @@ ysk_late() { # <call-dir> <callee-session-id>
 # entry for the callee (the canary's case), the transcript's mtime and size plus
 # what the canary reads of the store (below). Exits non-zero when a store file
 # does not parse.
+#
+# A remote callee's store cannot be looked at without the hop the read itself
+# makes, so its world is the seed and a time bucket of HOTLINE_YSK_REMOTE_TTL
+# seconds (default 60): a poller fetches each remote dir at most once a bucket,
+# and an unreachable box costs one read deadline a bucket, not one every poll.
 ysk_key_world() { # <call-dir> <callee-session-id>
-  local d="$1" sid="$2" cfg="" seed="" cwd="" dir f files=() key entry="" tp tm sm grace
+  local d="$1" sid="$2" cfg="" seed="" cwd="" dir f files=() key entry="" tp tm sm grace target="" ttl
   { read -r cfg < "$d/claude_config_dir.txt"; } 2>/dev/null
   { read -r seed < "$d/$YSK_MARK_FILE"; } 2>/dev/null
+  { read -r target < "$d/remote_target.txt"; } 2>/dev/null
+  if [[ -n "$target" ]]; then
+    ttl="${HOTLINE_YSK_REMOTE_TTL:-60}"; [[ "$ttl" =~ ^[1-9][0-9]*$ ]] || ttl=60
+    printf 'seed=%s remote=%s bucket=%s\n' "$seed" "$target" $(( $(date +%s) / ttl ))
+    return 0
+  fi
   for dir in ${cfg:+"$cfg/plugins/store"} "$HOME/.claude/plugins/store"; do
     for f in "$dir"/cc-plugin-you-should-know_builtin-*.json; do
       [[ -f "$f" ]] && files+=("$f")
