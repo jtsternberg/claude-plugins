@@ -310,7 +310,11 @@ source of truth for reading Claude Code transcripts) and `hotline`'s
 compaction boundary looks like. They silently diverged twice before this existed. If you
 change transcript-parsing behavior in either, expect this to fail — and fix both.
 
-Read its header before adding a third implementation to the comparison: the jq and
+`tests/session-link-drift.test.mjs` does the same for the two claude.ai link
+resolvers (session-tools `resolve()`, hotline `hotline_claude_resolve_link`): change
+how either maps a `session_`/`cshk_` link and fix both.
+
+Read the parser test's header before adding a third implementation to the comparison: the jq and
 Python readers are excluded deliberately, and the reasons are documented there.
 
 ---
