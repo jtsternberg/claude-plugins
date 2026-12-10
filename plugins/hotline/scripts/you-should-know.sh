@@ -129,8 +129,13 @@ _ysk_bounded() { # <cmd...> → its stdout; exits YSK_TIMED_OUT when killed at t
   local secs="$YSK_READ_TIMEOUT"
   # set -m, in this subshell only, puts each background job in its own process
   # group, so one kill reaches every child.
+  # Interrupted itself (a waiter's process group sent TERM), it takes both groups
+  # down with it: they are not in that group, and an orphaned read would go on
+  # writing into a scratch dir its caller has already removed.
   (
     set -m
+    pid="" dog=""
+    trap 'kill -9 -- ${pid:+"-$pid"} ${dog:+"-$dog"} 2>/dev/null; exit 143' TERM INT HUP
     "$@" </dev/null & pid=$!
     { sleep "$secs"; kill -9 -- "-$pid"; } </dev/null >/dev/null 2>&1 & dog=$!
     rc=0; wait "$pid" || rc=$?
@@ -259,6 +264,33 @@ _ysk_remote_read() { # <call-dir> <ssh-target> <scratch-home> <callee-session-id
   HOME="$h" bash "${BASH_SOURCE[0]}" "${args[@]}"
 }
 
+# The remote branch of ysk_relay, in a subshell of its own so its traps cannot
+# touch its caller's: the scratch dir is removed however the read ends, an
+# interrupted waiter or call-status included. → {notes,broken} JSON; exits 0,
+# YSK_TIMED_OUT, or YSK_READ_FAILED with the reason as `broken`.
+_ysk_remote_relay() ( # <call-dir> <ssh-target> <callee-session-id> <seed-ms>
+  d="$1" target="$2" rh="" out="" rc=0 reason=""
+  trap '[[ -n "$rh" ]] && rm -rf "$rh"' EXIT
+  trap 'exit 143' TERM INT HUP
+  rh=$(mktemp -d "$d/ysk_remote.XXXXXX") || rh=""
+  if [[ -z "$rh" ]]; then
+    reason="could not create a scratch dir in $d for the store fetched from $target"
+  else
+    out=$(_ysk_bounded _ysk_remote_read "$d" "$target" "$rh" "$3" "$4") || rc=$?
+    if (( rc == 3 )); then
+      reason=$(cat "$rh/reason" 2>/dev/null); reason=${reason:-the fetch failed without a reason}
+    elif (( rc == YSK_TIMED_OUT )) && [[ ! -e "$rh/fetched" ]]; then
+      reason="ssh to $target timed out (the hop and the read share HOTLINE_YSK_READ_TIMEOUT=${YSK_READ_TIMEOUT}s)"
+    fi
+  fi
+  if [[ -n "$reason" ]]; then
+    jq -nc --arg r "maybe the you-should-know relay is broken: reading the store on $target: $reason" '{notes:[], broken:$r}'
+    exit "$YSK_READ_FAILED"
+  fi
+  printf '%s' "$out"
+  exit "$rc"
+)
+
 # Prints {"notes":[every note collected for this call],"broken":…}; prints
 # nothing for a call this does not apply to (Codex, or a call dir dialed before
 # seeds existed). Never fails its caller, except that a read that overran or
@@ -266,7 +298,7 @@ _ysk_remote_read() { # <call-dir> <ssh-target> <scratch-home> <callee-session-id
 # YSK_READ_FAILED. A remote fetch that failed prints them with the reason as
 # `broken` and returns YSK_READ_FAILED: the store was not looked at.
 ysk_relay() { # <call-dir> <callee-session-id>
-  local d="$1" sid="$2" since kind cwd out args=() f lock broken rc=0 target rh reason=""
+  local d="$1" sid="$2" since kind cwd out args=() f lock broken rc=0 target
   [[ -n "$sid" && -s "$d/$YSK_MARK_FILE" ]] || return 0
   kind=$(tr -d "[:space:]" 2>/dev/null < "$d/agent_kind.txt")
   [[ "${kind:-claude}" == claude ]] || return 0
@@ -275,22 +307,7 @@ ysk_relay() { # <call-dir> <callee-session-id>
   args=(--session "$sid" --since "$since")
   target=$(tr -d '[:space:]' 2>/dev/null < "$d/remote_target.txt")
   if [[ -n "$target" ]]; then
-    rh=$(mktemp -d "$d/ysk_remote.XXXXXX") || rh=""
-    if [[ -z "$rh" ]]; then
-      reason="could not create a scratch dir in $d for the store fetched from $target"
-    else
-      out=$(_ysk_bounded _ysk_remote_read "$d" "$target" "$rh" "$sid" "$since") || rc=$?
-      if (( rc == 3 )); then
-        reason=$(cat "$rh/reason" 2>/dev/null); reason=${reason:-the fetch failed without a reason}
-      elif (( rc == YSK_TIMED_OUT )) && [[ ! -e "$rh/fetched" ]]; then
-        reason="ssh to $target timed out (the hop and the read share HOTLINE_YSK_READ_TIMEOUT=${YSK_READ_TIMEOUT}s)"
-      fi
-      rm -rf "$rh"
-    fi
-    if [[ -n "$reason" ]]; then
-      out=$(jq -nc --arg r "maybe the you-should-know relay is broken: reading the store on $target: $reason" '{notes:[], broken:$r}')
-      rc=$YSK_READ_FAILED
-    fi
+    out=$(_ysk_remote_relay "$d" "$target" "$sid" "$since") || rc=$?
   else
     [[ -s "$d/claude_config_dir.txt" ]] && args+=(--config-dir "$(cat "$d/claude_config_dir.txt")")
     [[ "$(tr -d "[:space:]" 2>/dev/null < "$d/transport.txt")" == headless ]] && args+=(--headless)

@@ -101,6 +101,36 @@ EL=$(( $(date +%s) - S0 ))
 [[ $RC -eq 0 && $EL -le 6 && "$(jq -r '.you_should_know_broken' <<<"$OUT")" == *"timed out"* ]]
 check "a hung ssh is cut at HOTLINE_YSK_READ_TIMEOUT → _broken, the waiter not stalled" $? "rc=$RC elapsed=${EL}s out=$OUT"
 
+# One budget for the whole read: a hop within its share, then a slow unpack, still
+# ends at the deadline (the hop and the reader each used to get all of it).
+t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
+store "$t/rhome" "$(offer "$SID" $((NOW_MS + 10)) "slow unpack")"
+printf '#!/usr/bin/env bash\n[[ "$1" == xf ]] && sleep 4\nexec command -p tar "$@"\n' > "$t/bin/tar"; chmod +x "$t/bin/tar"
+S0=$EPOCHREALTIME
+late_on "$t" "$CD" SSH_STUB_SLEEP=1 HOTLINE_YSK_READ_TIMEOUT=2
+EL=$(awk -v a="$S0" -v b="$EPOCHREALTIME" 'BEGIN { printf "%.1f", b - a }')
+awk -v e="$EL" 'BEGIN { exit !(e < 3.0) }' && ! ls -d "$CD"/ysk_remote.* >/dev/null 2>&1
+check "a 1s hop then a 4s unpack ends at HOTLINE_YSK_READ_TIMEOUT=2 (hop + read, one budget)" $? "elapsed=${EL}s late=$LATE"
+rm -f "$t/bin/tar"
+
+# Interrupted mid-read (the waiter's process group sent TERM, as Ctrl-C or
+# timeout(1) do): the scratch dir goes with it, and nothing recreates it after.
+t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
+store "$t/rhome" "$(offer "$SID" $((NOW_MS + 10)) "interrupted")"
+set -m
+env PATH="$t/bin:$PATH" HOME="$t/home" SSH_LOG="$t/ssh.log" SSH_STUB_HOME="$t/rhome" HOTLINE_HERDR_REMOTE= \
+  HOTLINE_POLL_SLEEP=0.1 SSH_STUB_SLEEP=2 HOTLINE_YSK_READ_TIMEOUT=6 bash "$WAIT_RESPONSE" "$CD" --timeout 10 >/dev/null 2>&1 &
+WPID=$!
+set +m
+for _ in $(seq 1 50); do ls -d "$CD"/ysk_remote.* >/dev/null 2>&1 && break; sleep 0.1; done
+SEEN=$(ls -d "$CD"/ysk_remote.* 2>/dev/null)
+kill -TERM -- "-$WPID" 2>/dev/null; wait "$WPID" 2>/dev/null
+sleep 0.5; GONE_NOW=$(ls -d "$CD"/ysk_remote.* 2>/dev/null)
+sleep 2.5; GONE_LATER=$(ls -d "$CD"/ysk_remote.* 2>/dev/null)
+[[ -n "$SEEN" && -z "$GONE_NOW" && -z "$GONE_LATER" ]]
+check "SIGTERM to the waiter mid-read removes its ysk_remote.* scratch dir, for good" $? \
+  "seen=$SEEN now=$GONE_NOW later=$GONE_LATER"
+
 t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
 wait_on "$t" "$CD"
 [[ $RC -eq 0 && "$OUT" == "$(jq -c . "$CD/response.json")" ]] && ! jq -e 'has("you_should_know") or has("you_should_know_broken")' <<<"$OUT" >/dev/null
