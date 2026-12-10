@@ -1,7 +1,7 @@
 {
   "name": "session-tools",
   "description": "Tools for managing session transcripts \u2014 read and catch up on Claude Code and Codex sessions, fork context, generate Claude Code recaps, or leave a session breadcrumb. Shared transcript machinery lives at the plugin root so the skills cannot drift.",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "author": {
     "name": "JT Sternberg",
     "url": "https://github.com/jtsternberg"
