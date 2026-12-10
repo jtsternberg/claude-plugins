@@ -239,14 +239,24 @@ expect_broken "a member not named like a store file → refused" "$t" "$CD" "ref
 echo ""
 echo "call-status, remote callee:"
 CALL_STATUS="$HOTLINE_DIR/skills/call-status/scripts/call-status.sh"
-cs_on() { # <scratch> <call-dir> [env...] → CS
-  local t="$1" d="$2" reg="$1/sessions"; shift 2
+cs_reg() { # <scratch> <last-contact-epoch-s> <call-dir>... → a registry naming each dir
+  local t="$1" lc="$2" reg="$1/sessions" i=0 conns='{}' d; shift 2
   mkdir -p "$reg"
-  jq -n --arg cd "$d" --arg s "$SID" '{caller_session_id:"caller-r", caller:"/tmp/caller",
-    connections:{"/remote/cwd":{session_id:$s, mode:"work_order", started:1, last_contact:2,
-      exchange_count:1, last_call_dir:$cd}}}' > "$reg/caller-r.json"
+  for d in "$@"; do
+    i=$((i + 1))
+    conns=$(jq -c --arg k "/remote/cwd$i" --arg cd "$d" --arg s "$SID" --argjson lc "$lc" \
+      '.[$k] = {session_id:$s, mode:"work_order", started:1, last_contact:$lc, exchange_count:1, last_call_dir:$cd}' <<<"$conns")
+  done
+  jq -n --argjson c "$conns" '{caller_session_id:"caller-r", caller:"/tmp/caller", connections:$c}' > "$reg/caller-r.json"
+}
+cs_run() { # <scratch> [env...] → CS (one JSON line per record)
+  local t="$1"; shift
   CS=$(env PATH="$t/bin:$PATH" HOME="$t/home" SSH_LOG="$t/ssh.log" SSH_STUB_HOME="$t/rhome" \
-    HOTLINE_SESSIONS_DIR="$reg" "$@" bash "$CALL_STATUS" 2>/dev/null)
+    HOTLINE_SESSIONS_DIR="$t/sessions" "$@" bash "$CALL_STATUS" 2>/dev/null)
+}
+cs_on() { # <scratch> <call-dir> [env...] → CS
+  local t="$1" d="$2"; shift 2
+  cs_reg "$t" "$(date +%s)" "$d"; cs_run "$t" "$@"
 }
 t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
 store "$t/rhome" "$(offer "$SID" $((NOW_MS + 10)) "late on the box")"
@@ -260,6 +270,48 @@ cs_on "$t" "$CD" SSH_STUB_FAIL=1; cs_on "$t" "$CD" SSH_STUB_FAIL=1
 [[ "$(jq -r '.you_should_know_broken' <<<"$CS")" == *"Could not resolve hostname"* && "$(grep -c . "$t/ssh.log")" == 1 ]]
 check "an unreachable box → _broken on the record, cached for the bucket (one hop for two polls)" $? \
   "cs=$CS ssh=$(cat "$t/ssh.log" 2>/dev/null)"
+
+# One fetch per box per bucket, shared by every call dir on it, cached outside them.
+t=$(ysk_env); CD1=$(mk_call "$t" "tester@no-such-box.invalid"); CD2=$(mk_call "$t" "tester@no-such-box.invalid")
+store "$t/rhome" "$(offer "$SID" $((NOW_MS + 10)) "one box")"
+cs_reg "$t" "$(date +%s)" "$CD1" "$CD2"; cs_run "$t"
+[[ "$(jq -sc 'map(.you_should_know | map(.line))' <<<"$CS")" == '[["one box"],["one box"]]' && "$(grep -c . "$t/ssh.log")" == 1 \
+   && -n "$(ls "$t/home/.agents-hotline/you-should-know/remote/" 2>/dev/null)" ]] \
+   && ! ls "$CD1" "$CD2" | grep -q -e ysk_remote -e payload
+check "two call dirs on one box → one hop, both records carry the note, the fetch cached outside the dirs" $? \
+  "cs=$CS ssh=$(cat "$t/ssh.log" 2>/dev/null)"
+t=$(ysk_env); CD1=$(mk_call "$t" "tester@no-such-box.invalid"); CD2=$(mk_call "$t" "tester@no-such-box.invalid")
+# The poll's own cost, measured on the same two dirs with the box answering, is
+# the baseline: the stubbed hop alone takes ~0.4s here.
+store "$t/rhome" "$(offer other-session 5000 "x")"
+cs_reg "$t" "$(date +%s)" "$CD1" "$CD2"
+S0=$EPOCHREALTIME; cs_run "$t"; BASE=$(awk -v a="$S0" -v b="$EPOCHREALTIME" 'BEGIN { print b - a }')
+rm -rf "$t/home/.agents-hotline" "$t/ssh.log" "$CD1/you_should_know_status.cache" "$CD2/you_should_know_status.cache"
+S0=$EPOCHREALTIME
+cs_run "$t" SSH_STUB_SLEEP=10 HOTLINE_YSK_READ_TIMEOUT=2
+EL=$(awk -v a="$S0" -v b="$EPOCHREALTIME" -v c="$BASE" 'BEGIN { printf "%.1f", b - a - c }')
+# One hop's share of the deadline is 1.6s; one per dir would add 3.2s.
+[[ "$(jq -sc 'map(.you_should_know_broken != null)' <<<"$CS")" == '[true,true]' && "$(grep -c . "$t/ssh.log")" == 1 ]] \
+  && awk -v e="$EL" 'BEGIN { exit !(e < 2.4) }'
+check "an unreachable box, two call dirs → one timeout for the poll, not one per dir" $? \
+  "over baseline=${EL}s cs=$CS ssh=$(cat "$t/ssh.log" 2>/dev/null)"
+
+# Remote dirs idle past HOTLINE_YSK_REMOTE_MAX_AGE_HOURS (default 24, the
+# switchboard's stale line) are not fetched: last contact or the mirror's mtime.
+t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
+store "$t/rhome" "$(offer "$SID" $((NOW_MS + 10)) "old call")"
+cs_reg "$t" $(( $(date +%s) - 25 * 3600 )) "$CD"; cs_run "$t"
+[[ ! -e "$t/ssh.log" ]] && ! jq -e 'has("you_should_know") or has("you_should_know_broken")' <<<"$CS" >/dev/null
+check "a remote call dir last contacted 25h ago → skipped, no hop, record unchanged" $? "cs=$CS ssh=$(cat "$t/ssh.log" 2>/dev/null)"
+cs_run "$t" HOTLINE_YSK_REMOTE_MAX_AGE_HOURS=48
+[[ "$(jq -c '.you_should_know | map(.line)' <<<"$CS")" == '["old call"]' && "$(grep -c . "$t/ssh.log")" == 1 ]]
+check "…read again under HOTLINE_YSK_REMOTE_MAX_AGE_HOURS=48" $? "cs=$CS"
+t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
+store "$t/rhome" "$(offer "$SID" $((NOW_MS + 10)) "mirror moved")"
+printf '{"type":"user","message":{"content":"go"}}\n' > "$CD/remote_transcript.jsonl"
+cs_reg "$t" $(( $(date +%s) - 25 * 3600 )) "$CD"; cs_run "$t"
+[[ "$(jq -c '.you_should_know | map(.line)' <<<"$CS")" == '["mirror moved"]' ]]
+check "…but one whose transcript mirror moved recently is read" $? "cs=$CS"
 
 echo ""
 echo "you-should-know relay, local callee (unchanged):"

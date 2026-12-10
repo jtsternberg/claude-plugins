@@ -97,6 +97,22 @@ fi
 # shellcheck source=../../../scripts/you-should-know.sh
 source "$(dirname "$READER")/you-should-know.sh"
 YSK_STATUS_CACHE=you_should_know_status.cache
+# A --remote callee's store is fetched once per box per TTL bucket for all its
+# dirs (you-should-know.sh, _ysk_remote_payload), and a remote dir idle longer
+# than HOTLINE_YSK_REMOTE_MAX_AGE_HOURS (default 24, the switchboard's stale line;
+# idle = since the record's last_contact and the transcript mirror's mtime) is
+# not fetched at all: a poll would otherwise pay a hop for every old call.
+YSK_REMOTE_SHARED=true
+YSK_REMOTE_MAX_AGE_S=86400
+[[ "${HOTLINE_YSK_REMOTE_MAX_AGE_HOURS:-}" =~ ^[1-9][0-9]*$ ]] && YSK_REMOTE_MAX_AGE_S=$(( HOTLINE_YSK_REMOTE_MAX_AGE_HOURS * 3600 ))
+ysk_remote_idle() { # <call-dir> <record-line> → 0 when the remote dir is past the max age
+  local lc=0 m
+  [[ -s "$1/remote_target.txt" ]] || return 1
+  [[ "$2" =~ \"last_contact\":([0-9]+) ]] && lc=${BASH_REMATCH[1]}
+  m=$(stat -c %Y "$1/remote_transcript.jsonl" 2>/dev/null || stat -f %m "$1/remote_transcript.jsonl" 2>/dev/null)
+  [[ "$m" =~ ^[0-9]+$ ]] && (( m > lc )) && lc=$m
+  (( $(date +%s) - lc > YSK_REMOTE_MAX_AGE_S ))
+}
 ysk_late_cached() { # <call-dir> <sid> → ysk_late's output
   local d="$1" sid="$2" world dirk k1 k2 cached out rc=0
   world=$(ysk_key_world "$d" "$sid") || world=""
@@ -133,6 +149,10 @@ node "$READER" --call-dirs ${ARGS[@]+"${ARGS[@]}"} | while IFS= read -r raw; do
   sid=""
   [[ "$line" =~ \"callee_session_id\":\"([A-Za-z0-9_-]+)\" ]] && sid=${BASH_REMATCH[1]}
   [[ -n "$sid" ]] || sid=$(tr -d '[:space:]' < "$dir/session_id.txt" 2>/dev/null)
+  if ysk_remote_idle "$dir" "$line"; then
+    printf '%s\n' "$line"
+    continue
+  fi
   ysk=$(ysk_late_cached "$dir" "$sid")
   if [[ -n "$ysk" ]] \
      && out=$(jq -c --argjson y "$ysk" '. + (if ($y.notes | length) > 0 then {you_should_know: $y.notes} else {} end)

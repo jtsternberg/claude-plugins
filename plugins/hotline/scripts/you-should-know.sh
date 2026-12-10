@@ -208,6 +208,31 @@ _ysk_fetch_remote() { # <ssh-target>
     exit 0
   )
 }
+# call-status's fetch: one per box per HOTLINE_YSK_REMOTE_TTL bucket, shared by
+# every call dir on that box, in hotline's state dir rather than any one call dir
+# (HOTLINE_YSK_REMOTE_CACHE_DIR overrides it). A failed fetch is cached too, so an
+# unreachable box costs one read deadline a bucket, not one per dir. Set
+# YSK_REMOTE_SHARED=true to use it; a waiter or a dial always fetches fresh.
+_ysk_remote_payload() { # <ssh-target> → _ysk_fetch_remote's answer
+  local target="$1" ttl dir key file f answer
+  if [[ "${YSK_REMOTE_SHARED:-}" != true ]]; then _ysk_fetch_remote "$target"; return 0; fi
+  ttl="${HOTLINE_YSK_REMOTE_TTL:-60}"; [[ "$ttl" =~ ^[1-9][0-9]*$ ]] || ttl=60
+  dir="${HOTLINE_YSK_REMOTE_CACHE_DIR:-$HOME/.agents-hotline/you-should-know/remote}"
+  key="$(printf '%s' "$target" | tr -c 'A-Za-z0-9_-' '-' | cut -c1-40)-$(printf '%s' "$target" | cksum | awk '{print $1}')"
+  file="$dir/$key.$(( $(date +%s) / ttl ))"
+  [[ -s "$file" ]] && cat "$file" 2>/dev/null && return 0
+  answer=$(_ysk_fetch_remote "$target")
+  printf '%s\n' "$answer"
+  # Best effort: a cache that cannot be written only costs the next dir a fetch.
+  {
+    (umask 077; mkdir -p "$dir") && printf '%s\n' "$answer" > "$file.$$" && mv -f "$file.$$" "$file"
+    rm -f "$file.$$"
+    for f in "$dir/$key".*; do
+      [[ "$f" != "$file" && "${f##*.}" =~ ^[0-9]+$ && "${f%.*}" == "$dir/$key" ]] && rm -f "$f"
+    done
+  } 2>/dev/null
+  return 0
+}
 # Unpacks _ysk_fetch_remote's answer into <scratch-home>/.claude. Output no
 # healthy box sends is broken, never "no store": the box says ysk-none for that.
 # Each step is checked on its own, because a pipeline's status is its last
@@ -253,7 +278,7 @@ _ysk_unpack_remote() { # <payload-file> <scratch-home> <ssh-target>
 # <scratch-home>/reason and exit 3 (the reader itself never exits 3).
 _ysk_remote_read() { # <call-dir> <ssh-target> <scratch-home> <callee-session-id> <seed-ms>
   local d="$1" target="$2" h="$3" status skew reason args=()
-  _ysk_fetch_remote "$target" > "$h/payload"
+  _ysk_remote_payload "$target" > "$h/payload"
   : > "$h/fetched"
   read -r status skew < "$h/payload"
   if [[ "$status" != ok ]]; then printf '%s' "${skew:-no answer from the fetch}" > "$h/reason"; return 3; fi
