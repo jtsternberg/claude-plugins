@@ -13,7 +13,7 @@ when_to_use: |
   For a briefing about that session's own pending state, use `sessions-catch-up`.
 disable-model-invocation: true
 allowed-tools: "Bash(node *) Bash(bash *) Bash(bd *) Bash(git *) Read Grep"
-argument-hint: "<session-id|prefix|slug> [what to do with it]"
+argument-hint: "<session-id|prefix|slug|claude.ai link> [what to do with it]"
 ---
 
 # Sessions Fork
@@ -41,7 +41,7 @@ differently:
 
 ## Argument
 
-First positional: the session to read — id, id-prefix, slug, or title. If it's missing, run
+First positional: the session to read — id, id-prefix, slug, title, or a claude.ai session link (`https://claude.ai/code/session_…`, a `…/cshk_…` share link, or bare `session_…`/`cshk_…`/`cse_…`; resolves only when that session's transcript is on this machine). If it's missing, run
 `--list` and ask which one.
 
 Everything after it is the user's instruction, not noise — it is what makes the case

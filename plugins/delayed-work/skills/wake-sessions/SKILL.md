@@ -25,6 +25,9 @@ Codex: if the invocation token is not populated, use the text following the skil
    agent identity, or exact session/thread ID for a supported session tool), its
    session ID when independently established, and the evidence connecting the two.
    A title, cwd, positional cmux ref, or recency alone does not establish identity.
+   A claude.ai link (`claude.ai/code/session_…` or a `cshk_…` share link) names a
+   Remote Control session, not a local ID: resolve it to the local session UUID
+   through the session-tools resolver before recording it.
    If the user specified a surface UUID, preserve that exact surface. Resolve names
    or refs to stable addresses now; if the target remains ambiguous, ask rather than
    guess. Do not claim that a surface UUID identifies a particular conversation

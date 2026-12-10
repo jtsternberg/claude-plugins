@@ -13,7 +13,10 @@
 // tokens, mutates nothing, returns in milliseconds.
 //
 // Usage:
-//   export-session.mjs <session-id|prefix|slug|title> [options]
+//   export-session.mjs <session-id|prefix|slug|title|claude.ai link> [options]
+//       links: https://claude.ai/code/session_… or …/cshk_… (share), or bare
+//       session_… / cshk_… / cse_… — resolved via the transcript's bridge-session
+//       records, so only for sessions whose transcript is on this machine
 //
 //   --format md|json|text|digest   output shape (default: digest)
 //       md/json parse at ARCHIVE fidelity: slash commands and tool output are kept,
@@ -108,7 +111,7 @@ function listSessions(cwd) {
 	process.stdout.write(lines.join('\n') + '\n');
 }
 
-const HELP = `export-session.mjs <session-id|prefix|slug|title> [--format md|json|text|digest]
+const HELP = `export-session.mjs <session-id|prefix|slug|title|claude.ai-link> [--format md|json|text|digest]
                           [--window N] [--max-chars N] [--truncate N]
                           [--fast] [--no-beads] [--no-judge] [--out PATH] [--cwd PATH] [--list]`;
 
@@ -119,13 +122,20 @@ async function main() {
 	if (o.list) return listSessions(cwd);
 	if (!o.target) die(HELP);
 
-	let file;
+	let file, alternates;
 	try {
-		({ file } = resolve(o.target, { cwd }));
+		({ file, alternates } = resolve(o.target, { cwd }));
 	} catch (err) {
 		if (err instanceof AmbiguousTarget) showCandidates(err.target, err.candidates);
-		if (err instanceof NoMatch) die(`No session matches '${o.target}'.\nTry: export-session.mjs --list`);
+		if (err instanceof NoMatch) die(`${err.message}\nTry: export-session.mjs --list`);
 		throw err;
+	}
+	// One claude.ai remote session can span several local sessions (resume, /clear).
+	// The pick is the one that got furthest; name the rest so the reader can switch.
+	if (alternates?.length) {
+		const lines = [`note: this link also matches ${alternates.length} other local session(s); showing the one with the highest remote sequence:`];
+		for (const a of alternates) lines.push(`  ${a.id}  seq ${a.lastSequenceNum}  ${humanIdle(Date.now() - a.mtimeMs)}`);
+		process.stderr.write(lines.join('\n') + '\n');
 	}
 
 	// Claude md and json are archival/structured readers — they preserve tool records,

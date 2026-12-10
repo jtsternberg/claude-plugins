@@ -2,7 +2,7 @@
 // session-index.mjs — resolve a session id, id-prefix, slug, or title to its
 // transcript file.
 //
-// Two tiers, deliberately:
+// Two tiers, deliberately (plus a claude.ai-link pre-tier, see resolveRemoteLink):
 //   1. ID / ID-prefix  → directory scan only. ~67 readdirs, no file reads, no
 //      index build. This is the hot path and must stay instant.
 //   2. name / slug / title → needs a cached index, since slugs and titles live
@@ -163,10 +163,115 @@ export class AmbiguousTarget extends Error {
 }
 
 export class NoMatch extends Error {
-	constructor(target) {
-		super(`No session matches '${target}'.`);
+	constructor(target, message) {
+		super(message || `No session matches '${target}'.`);
 		this.target = target;
 	}
+}
+
+// --- claude.ai Remote Control links ------------------------------------------
+// While Remote Control is connected, Claude Code appends `bridge-session` records
+// ({sessionId, bridgeSessionId: "cse_<id>", lastSequenceNum}) to the transcript —
+// often first appearing deep in the file, then repeating with a rising seq.
+// User-facing links are https://claude.ai/code/session_<id> and share links
+// .../cshk_<id><22 more chars>. The 24-char cut is INFERRED from observed data
+// (session_/cshk_/cse_ ids agree on their first 24 base62 chars), not documented.
+const LINK_ID_LEN = 24;
+const LINK_RE = /^([a-z][a-z0-9+.-]*:\/\/(?:[^/?#]*\.)?claude\.ai(?:\/[^?#]*)?\/)?(session|cshk|cse)_([A-Za-z0-9]*)\/?(?:[?#].*)?$/i;
+const DEFAULT_SCAN_CHUNK = 1 << 20;
+let SCAN_CHUNK = DEFAULT_SCAN_CHUNK;
+/** Test seam: shrink the read size so records straddle chunk boundaries. */
+export function _setScanChunk(n = DEFAULT_SCAN_CHUNK) { SCAN_CHUNK = n; }
+
+/** Does the file contain `needle` anywhere? Chunked, so huge transcripts aren't loaded. */
+function fileContains(file, needle) {
+	const n = Buffer.from(needle);
+	const buf = Buffer.alloc(SCAN_CHUNK + n.length);
+	let fd;
+	try { fd = fs.openSync(file, 'r'); } catch { return false; }
+	try {
+		let carry = 0, pos = 0, read;
+		while ((read = fs.readSync(fd, buf, carry, SCAN_CHUNK, pos)) > 0) {
+			const len = carry + read;
+			if (buf.subarray(0, len).indexOf(n) !== -1) return true;
+			pos += read;
+			carry = Math.min(n.length - 1, len);
+			buf.copy(buf, 0, len - carry, len);
+		}
+		return false;
+	} finally { fs.closeSync(fd); }
+}
+
+/**
+ * Highest lastSequenceNum among this file's OWN bridge records for id24, or null.
+ * Streamed in chunks: a live transcript passes V8's ~512MB string cap, and
+ * readFileSync would then throw and silently turn a real match into NoMatch.
+ * Splitting on the 0x0A byte is utf8-safe — it never occurs inside a multibyte
+ * sequence — so each line decodes whole.
+ */
+function bridgeSeq(file, needle, id24) {
+	const own = sessionId(file);
+	const n = Buffer.from(needle);
+	let best = null;
+	const consider = (lineBuf) => {
+		if (lineBuf.indexOf(n) === -1) return;
+		let o;
+		try { o = JSON.parse(lineBuf.toString('utf8')); } catch { return; }
+		// sessionId must be the file's own: forks copy their parent's history,
+		// bridge records included.
+		if (o?.type !== 'bridge-session' || o.sessionId !== own) return;
+		if (String(o.bridgeSessionId || '').slice(4, 4 + LINK_ID_LEN) !== id24) return;
+		const seq = Number(o.lastSequenceNum) || 0;
+		if (best === null || seq > best) best = seq;
+	};
+	let fd;
+	try { fd = fs.openSync(file, 'r'); } catch { return null; }
+	try {
+		// Search for the needle, then cut out only the lines around each hit; the
+		// trailing partial line carries into the next read so nothing straddles.
+		const chunk = Buffer.alloc(SCAN_CHUNK);
+		let rest = Buffer.alloc(0), pos = 0, read;
+		while ((read = fs.readSync(fd, chunk, 0, SCAN_CHUNK, pos)) > 0) {
+			pos += read;
+			const data = rest.length ? Buffer.concat([rest, chunk.subarray(0, read)]) : chunk.subarray(0, read);
+			let keepFrom = data.lastIndexOf(10) + 1, from = 0, idx;
+			while ((idx = data.indexOf(n, from)) !== -1) {
+				const ls = data.lastIndexOf(10, idx) + 1;
+				const le = data.indexOf(10, idx);
+				if (le === -1) { keepFrom = ls; break; }
+				consider(data.subarray(ls, le));
+				from = le + 1;
+			}
+			// Copy: `chunk` is reused by the next read.
+			rest = Buffer.from(data.subarray(keepFrom));
+		}
+		if (rest.length) consider(rest);
+	} catch { /* unreadable mid-scan: keep whatever was found */ } finally { fs.closeSync(fd); }
+	return best;
+}
+
+function resolveRemoteLink(t, id) {
+	if (id.length < LINK_ID_LEN) {
+		// Only reached for a URL; a bare short form is left to the slug/title tiers.
+		throw new NoMatch(t, `'${t}' looks like a claude.ai session link, but its id is shorter than ${LINK_ID_LEN} characters.`);
+	}
+	const id24 = id.slice(0, LINK_ID_LEN);
+	const needle = `"bridgeSessionId":"cse_${id24}`;
+	const files = [...new Set(projectDirs().flatMap(sessionFilesIn))];
+	const hits = [];
+	for (const file of files) {
+		if (!fileContains(file, needle)) continue;
+		const seq = bridgeSeq(file, needle, id24);
+		if (seq === null) continue;
+		let mtimeMs = 0;
+		try { mtimeMs = fs.statSync(file).mtimeMs; } catch { /* raced away */ }
+		hits.push({ id: sessionId(file), file, lastSequenceNum: seq, mtimeMs });
+	}
+	if (!hits.length) {
+		throw new NoMatch(t, `No session matches '${t}'. claude.ai links resolve only for sessions whose transcript is on this machine.`);
+	}
+	hits.sort((a, b) => (b.lastSequenceNum - a.lastSequenceNum) || (b.mtimeMs - a.mtimeMs));
+	return { file: hits[0].file, how: 'remote-link', alternates: hits.slice(1) };
 }
 
 /**
@@ -176,6 +281,13 @@ export class NoMatch extends Error {
 export function resolve(target, { cwd = process.cwd() } = {}) {
 	if (!target) throw new NoMatch('(empty)');
 	const t = String(target).trim();
+
+	// --- Pre-tier: a claude.ai Remote Control link. Needs a content scan, but the
+	// shape is unambiguous, so nothing else would match it anyway. ---
+	// A bare short `session_notes` is more likely a slug/title than a truncated id,
+	// so only a URL commits to the link path regardless of id length.
+	const link = t.match(LINK_RE);
+	if (link && (link[1] || link[3].length >= LINK_ID_LEN)) return resolveRemoteLink(t, link[3]);
 
 	// --- Tier 0: an actual path. Bulk scanners (the weekly recap walks
 	// ~/.claude/projects itself) already hold the file and should not have to

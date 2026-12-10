@@ -126,6 +126,7 @@ Built for one specific moment: you come back after a couple of days to a stalled
 ```
 /session-tools:sessions-catch-up 5263bfb5                 # id prefix
 /session-tools:sessions-catch-up eager-roaming-rose       # session slug
+/session-tools:sessions-catch-up https://claude.ai/code/session_01ABC…   # claude.ai link
 /session-tools:sessions-catch-up 5263bfb5 --deep          # also mine the long arc
 ```
 
@@ -158,7 +159,7 @@ Other flags: `--fast`, `--window N`, `--max-chars N` (a hard ceiling), `--trunca
 
 When Ollama is serving `tev1:4b`, the digest asks it whether a closing message that no rule flagged is still waiting on you (a decision question to the local `/v1/systemone` endpoint: ~0.15s with the model loaded, up to ~40s to load it cold). It's used automatically when present, skipped silently when not, `--no-judge` turns it off, and `SESSION_TOOLS_JUDGE_MODEL` swaps the model.
 
-Resolution order is exact id → id prefix → slug/title, disambiguated by proximity to your cwd. **Ambiguity is reported, never guessed** — you get a candidate list, same posture as `graveyard peek`.
+Resolution order is exact id → id prefix → slug/title, disambiguated by proximity to your cwd. A claude.ai Remote Control link — `https://claude.ai/code/session_…`, a `…/cshk_…` share link, or bare `session_…`/`cshk_…`/`cse_…` — is matched first, against the `bridge-session` records in local transcripts, so it resolves only when that session's transcript is on this machine. When one remote session spans several local ones, the one with the highest remote sequence wins and the others are listed on stderr. **Ambiguity is reported, never guessed** — you get a candidate list, same posture as `graveyard peek`.
 
 #### Optional shell wrapper
 
@@ -297,7 +298,7 @@ duplicate (hotline's switchboard).
 | File | Purpose |
 |------|---------|
 | `scripts/lib/transcript.mjs` | **Source of truth** for parsing + derived signals |
-| `scripts/lib/session-index.mjs` | id/prefix/slug resolution + cached index |
+| `scripts/lib/session-index.mjs` | id/prefix/slug/claude.ai-link resolution + cached index |
 | `scripts/lib/format.mjs` | digest / md / text / json renderers |
 | `scripts/export-session.mjs` | CLI entry |
 | `scripts/nudge.mjs` | Offer-backoff ledger |

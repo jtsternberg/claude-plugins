@@ -21,6 +21,11 @@ to the current cwd. Ambiguity is **reported, never guessed**. On a non-zero exit
 - a candidate list → show it and ask which one
 - `No session matches` → run `--list` and offer the nearest few by name
 
+A claude.ai link (`session_…`, `cshk_…`, `cse_…`, bare or as a URL) resolves first, from the
+transcript's `bridge-session` records. If it matches several local sessions, the furthest one
+is read and a stderr `note:` lists the others; mention them. A no-match on a link means the
+transcript is not on this machine; `--list` will not help.
+
 ## Tail state is the most important line
 
 `## ⏳ Tail state` is the first thing to read and the first thing to report. The five
