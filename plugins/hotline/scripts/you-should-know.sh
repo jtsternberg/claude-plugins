@@ -422,8 +422,9 @@ ysk_late() { # <call-dir> <callee-session-id>
 #
 # A remote callee's store cannot be looked at without the hop the read itself
 # makes, so its world is the seed and a time bucket of HOTLINE_YSK_REMOTE_TTL
-# seconds (default 60): a poller fetches each remote dir at most once a bucket,
-# and an unreachable box costs one read deadline a bucket, not one every poll.
+# seconds (default 60): a poller reads each remote dir at most once a bucket,
+# and the fetch under it is one per box per bucket (_ysk_remote_payload), so an
+# unreachable box costs one read deadline a bucket, not one per dir or poll.
 ysk_key_world() { # <call-dir> <callee-session-id>
   local d="$1" sid="$2" cfg="" seed="" cwd="" dir f files=() key entry="" tp tm sm grace target="" ttl
   { read -r cfg < "$d/claude_config_dir.txt"; } 2>/dev/null

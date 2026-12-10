@@ -102,7 +102,7 @@ EL=$(( $(date +%s) - S0 ))
 check "a hung ssh is cut at HOTLINE_YSK_READ_TIMEOUT → _broken, the waiter not stalled" $? "rc=$RC elapsed=${EL}s out=$OUT"
 
 # One budget for the whole read: a hop within its share, then a slow unpack, still
-# ends at the deadline (the hop and the reader each used to get all of it).
+# ends at the deadline: neither the hop nor the reader gets a budget of its own.
 t=$(ysk_env); CD=$(mk_call "$t" "tester@no-such-box.invalid")
 store "$t/rhome" "$(offer "$SID" $((NOW_MS + 10)) "slow unpack")"
 printf '#!/usr/bin/env bash\n[[ "$1" == xf ]] && sleep 4\nexec command -p tar "$@"\n' > "$t/bin/tar"; chmod +x "$t/bin/tar"
