@@ -42,7 +42,8 @@
 #           [--transport cmux|herdr|headless] [--remote <ssh-target>]
 #           [--agent claude|codex] [--headless] [--tools <list>]
 #           [--resume <session-id> [--no-fork]] [--fresh] [--expected-session <id>]
-#   (a session id as <reference> continues that conversation; --no-fork applies)
+#   (a session id as <reference> continues that conversation; --no-fork applies.
+#    A claude.ai session/share link, in --target or --resume, is that session id.)
 #           [--caller-session <id>] [--refresh-identity]
 #           [--boot-timeout <seconds>] --label <text>
 #           [--status-class <WORD>=<class>]...
@@ -369,6 +370,36 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# --- A claude.ai link IS the local session id it is bridged to ---------------
+# Resolved once, here, so everything below (the session-id regex, --resume, the
+# account check, resolve-workspace.sh) sees a plain UUID. The lookup reads THIS
+# machine's transcripts, so a --remote dial refuses a link instead: the remote box's
+# sessions are not here, and herdr cannot adopt an existing session anyway.
+# shellcheck source=../../../scripts/claude-config-dirs.sh
+source "$PLUGIN_SCRIPTS/claude-config-dirs.sh"
+# Not run in $(...): emit_error has to exit dial itself.
+dial_resolve_link() {  # dial_resolve_link <flag> <value> → LINK_RESOLVED (the UUID, or the value)
+  local err rc=0
+  LINK_RESOLVED="$2"
+  if [[ -n "$REMOTE_TARGET" ]]; then
+    hotline_claude_link_id "$2" >/dev/null || rc=$?
+    [[ $rc == 1 ]] && return 0
+    emit_error args "$1 is a claude.ai link, which resolves only against this machine's transcripts, and --remote dials $REMOTE_TARGET" \
+      "Resolve it on $REMOTE_TARGET (the session's transcript is there) and dial that box's workspace path instead, or drop --remote if the session lives here."
+  fi
+  err=$(mktemp)
+  LINK_RESOLVED=$(hotline_claude_resolve_link "$2" 2>"$err") || rc=$?
+  case $rc in
+    0) cat "$err" >&2; rm -f "$err" ;;
+    1) rm -f "$err"; LINK_RESOLVED="$2" ;;
+    *) LINK_RESOLVED=$(cat "$err"); rm -f "$err"
+       emit_error resolve "$LINK_RESOLVED" \
+         "Dial the session's UUID or workspace instead. A link maps to a local session only through the bridge-session record Remote Control writes into that session's transcript, so the session must have run on this machine with Remote Control connected." ;;
+  esac
+}
+if [[ -n "$TARGET_REF" ]]; then dial_resolve_link --target "$TARGET_REF"; TARGET_REF="$LINK_RESOLVED"; fi
+if [[ -n "$RESUME_ARG" ]]; then dial_resolve_link --resume "$RESUME_ARG"; RESUME_ARG="$LINK_RESOLVED"; fi
+
 # Declared STATUS words. Exported normalized, so the launcher's persist-call-meta.sh
 # writes status_classes.txt into the call dir before the callee can answer (a
 # headless call classifies its ending inside the launcher); reuse paths, which
@@ -529,7 +560,8 @@ fi
 # is what decides whether that script takes the session-id reverse lookup or treats
 # the value as a path. A looser match here would make dial.sh call something a
 # session that resolve-workspace.sh resolves as a directory, and the two would
-# disagree about what was even dialed.
+# disagree about what was even dialed. A claude.ai link never reaches either regex:
+# both scripts turn it into its UUID first (hotline_claude_resolve_link).
 #
 # ONE CONSEQUENCE WORTH KNOWING: a FORKED session-id target does not take the
 # follow-up path, so dialing the same session id twice forks it twice rather than

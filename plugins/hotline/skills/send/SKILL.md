@@ -1,12 +1,12 @@
 ---
 name: hotline-send
 description: Send a direct message to an already-running Claude Code, Codex, or T3 thread across harnesses without opening a pane.
-argument-hint: "<session-id|name|pid|thread_id> <message>"
+argument-hint: "<session-id|claude.ai link|name|pid|thread_id> <message>"
 ---
 
 # Hotline: Send
 
-Send one message to a running session. Resolve the target from the user's supplied ID, name, or PID. Pass the message as one argument; do not send without a known sender ID. The script finds the sender ID from `T3CODE_THREAD_ID`, `CLAUDE_CODE_SESSION_ID`, or `CODEX_THREAD_ID`. If the shell lacks it, pass the current session's known ID with `--sender-id`. Set `--sender-name` to your name or role. Claude arguments are $ARGUMENTS; in Codex use the user's request.
+Send one message to a running session. Resolve the target from the user's supplied ID, name, or PID; a claude.ai session or share link (`https://claude.ai/code/session_…` / `cshk_…`) passed verbatim resolves to the local Claude session it was bridged to, and is refused when no transcript on this machine records it. Pass the message as one argument; do not send without a known sender ID. The script finds the sender ID from `T3CODE_THREAD_ID`, `CLAUDE_CODE_SESSION_ID`, or `CODEX_THREAD_ID`. If the shell lacks it, pass the current session's known ID with `--sender-id`. Set `--sender-name` to your name or role. Claude arguments are $ARGUMENTS; in Codex use the user's request.
 
 Codex: this path resolves under Claude Code; substitute the directory containing this `SKILL.md`.
 

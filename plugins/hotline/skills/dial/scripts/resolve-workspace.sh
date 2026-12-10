@@ -64,8 +64,18 @@ elif [[ -x "$PLUGIN_SCRIPTS/dirmap-fallback.sh" ]]; then
   DIRMAP_CMD="$PLUGIN_SCRIPTS/dirmap-fallback.sh"
 fi
 
+# 0. claude.ai link? Becomes the session UUID it is bridged to, for step 2.
+source "$PLUGIN_SCRIPTS/claude-config-dirs.sh"
+LINK_RC=0
+LINK_SID=$(hotline_claude_resolve_link "$REFERENCE") || LINK_RC=$?
+case $LINK_RC in
+  0) REFERENCE="$LINK_SID" ;;
+  1) ;;
+  *) exit 1 ;;  # the helper said why on stderr
+esac
+
 # 1. Absolute path?
-if [[ "$REFERENCE" == /* || "$REFERENCE" == ~* ]]; then
+if [[ "$REFERENCE" == /*|| "$REFERENCE" == ~* ]]; then
   if resolve_path "$REFERENCE"; then
     exit 0
   fi
@@ -81,7 +91,8 @@ if [[ "$REFERENCE" == */* ]]; then
   fi
 fi
 
-# 2. UUID? (session ID lookup)
+# 2. UUID? (session ID lookup) — the same regex dial.sh gates its session-id
+#    targets on; keep the two identical. A link was already made a UUID in step 0.
 UUID_REGEX='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 if [[ "$REFERENCE" =~ $UUID_REGEX ]]; then
   # 2a. Check session cache first (fast path)

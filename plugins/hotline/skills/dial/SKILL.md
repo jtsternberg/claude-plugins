@@ -1,7 +1,7 @@
 ---
 name: hotline-dial
 description: "Call another Claude Code or Codex workspace — quick calls, work orders, conference calls, follow-ups, and Codex thread adoption. 'Call/dial/message/delegate to <workspace or project>'. Also dials a workspace on ANOTHER machine over SSH (--remote <ssh-target>, herdr on that box)."
-argument-hint: "--label <2-4 words> [--headless] [--herdr] [--codex] [--remote <ssh-target>] [--detached] [--window <name|ref>] [workspace] [task/question...]"
+argument-hint: "--label <2-4 words> [--headless] [--herdr] [--codex] [--remote <ssh-target>] [--detached] [--window <name|ref>] [workspace|session-id|claude.ai link] [task/question...]"
 allowed-tools: Bash, ListAgents, SendMessage
 ---
 
@@ -18,15 +18,18 @@ status it returns.
 
 - **`$0`** (optional): Where to dial — a dirmap ID, path, fuzzy name, or a
   **session ID**, which dials that *conversation*: the callee resumes it, forked by
-  default for Claude; Codex continues its thread directly. To reach only the repo
-  a session lives in, pass the workspace.
+  default for Claude; Codex continues its thread directly. A claude.ai session or
+  share link (`https://claude.ai/code/session_…` / `cshk_…`) counts as a session
+  ID: pass it verbatim and dial.sh finds the local session it was bridged to (only
+  for a session whose transcript is on this machine; refused with `--remote`). To
+  reach only the repo a session lives in, pass the workspace.
 - **`$1+`** (optional): The task/question for the remote workspace.
 - **`--resume <session-id>`**: continue a conversation that is not the target —
   a session in one repo while the callee is dialed into another. A session ID passed
   as the target already implies this, so you rarely need the flag. Forks by default,
   so hotline protocol noise stays out of the original transcript; `--no-fork`
   contributes to it instead. With `--agent codex`, continues a Codex thread
-  directly, without a fork. → `--resume <session-id>` `[--no-fork]`
+  directly, without a fork. Takes a claude.ai link too. → `--resume <session-id>` `[--no-fork]`
 - **`--headless`**: force the headless transport (`claude -p`) for this dial even when cmux is up. Debugging the headless path, A/B-ing transports, or wanting `claude -p`'s structured output. Costs programmatic-usage credit; the cmux default doesn't. → `--headless`
 - **`--detached`** / **`--new-workspace`**: spawn the callee in a disconnected new workspace tab instead of a side-by-side surface. The tab auto-closes once the response is captured, so nothing is left to watch or clean up. → `--placement detached`
 - **`--window <name|ref>`**: land the callee as a surface in a specific cmux window (find-or-create), for grouping workers by project. A `window:<n>` ref targets that window; a bare name reuses the window holding a workspace titled `<name>`. Wins over `--detached` if both are given. → `--window <name|ref>`

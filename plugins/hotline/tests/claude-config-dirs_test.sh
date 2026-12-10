@@ -91,6 +91,72 @@ eq "transcript-path.sh: one file through two dirs is not ambiguous" \
 eq "resolve-workspace.sh: one file through two dirs is not ambiguous" \
   "$(cd "$T" && run HOME="$SH" HOTLINE_CLAUDE_CONFIG_DIRS="$SH/.claude-alt" -- bash "$HOTLINE_DIR/skills/dial/scripts/resolve-workspace.sh" "$SID" 2>&1)" "$WS"
 
+# A claude.ai link names a Remote Control session (cse_<id>); the local transcript
+# that session is bridged to records it in "bridge-session" lines.
+echo "hotline_claude_resolve_link"
+CSE="01ABCDEFGHJKMNPQRSTVWXYZ"
+LA="aaaaaaaa-1111-4111-8111-111111111111"; LB="bbbbbbbb-2222-4222-8222-222222222222"
+LC="cccccccc-3333-4333-8333-333333333333"; LD="dddddddd-4444-4444-8444-444444444444"
+LP="$T/link"; mkdir -p "$LP/.claude/projects/$ENC" "$LP/.claude/projects/-other" "$LP/alt/projects/-x"
+bridge() {  # bridge <file> <sessionId> <cse> <seq...>: noise first, so the record sits deep
+  local f="$1" sid="$2" c="$3" s; shift 3
+  printf '{"type":"user","sessionId":"%s","cwd":"%s","message":{"content":"hi"}}\n' "$sid" "$WS" >> "$f"
+  for s in "$@"; do
+    printf '{"type":"bridge-session","sessionId":"%s","bridgeSessionId":"cse_%s","lastSequenceNum":%s}\n' "$sid" "$c" "$s" >> "$f"
+  done
+}
+bridge "$LP/.claude/projects/$ENC/$LA.jsonl" "$LA" "$CSE" 0 5 12
+bridge "$LP/.claude/projects/-other/$LB.jsonl" "$LB" "$CSE" 0 40 230
+# A fork copies its parent's lines, sessionId and all: a higher seq that is not its own.
+bridge "$LP/.claude/projects/-other/$LC.jsonl" "$LA" "$CSE" 9999
+# Mentioned only inside a message (escaped JSON), never as a record.
+printf '{"type":"user","sessionId":"%s","message":{"content":"{\\"bridgeSessionId\\":\\"cse_%s\\"}"}}\n' "$LD" "$CSE" \
+  > "$LP/.claude/projects/-other/$LD.jsonl"
+rl() { run HOME="$LP" "$@" -- bash -c 'source "$1"; hotline_claude_resolve_link "$2"' _ "$S/claude-config-dirs.sh" "$REF"; }
+for REF in "https://claude.ai/code/session_$CSE" "https://claude.ai/code/session_$CSE?tab=1" \
+  "https://claude.ai/code/session_$CSE/" "https://claude.ai/code/session_$CSE#frag" \
+  "claude.ai/code/session_$CSE" "https://claude.ai/code/cshk_${CSE}TailOfTheShareKey9" \
+  "session_$CSE" "cse_$CSE" "cshk_${CSE}Zz"; do
+  eq "resolves $REF to the session with the highest lastSequenceNum" "$(rl 2>/dev/null)" "$LB"
+done
+REF="session_$CSE"; ERR=$(rl 2>&1 >/dev/null)
+if [[ "$ERR" == *"$LA"* && "$ERR" != *"$LC"* && "$ERR" != *"$LD"* ]]; then
+  pass "the other real candidate is named on stderr; fork copy and message mention are not"
+else fail "the other real candidate is named on stderr; fork copy and message mention are not" "$ERR"; fi
+rl >/dev/null 2>&1; eq "resolved → 0" "$?" "0"
+
+TIE="01TIETIETIETIETIETIETIE9"
+bridge "$LP/.claude/projects/$ENC/$LA.jsonl" "$LA" "$TIE" 7
+bridge "$LP/alt/projects/-x/$LD.jsonl" "$LD" "$TIE" 7
+touch -t 202601010000 "$LP/.claude/projects/$ENC/$LA.jsonl"
+REF="cse_$TIE"
+eq "seq tie → newest mtime, across config dirs" "$(rl AGENT_CLAUDE_CONFIG_DIRS="$LP/alt" 2>/dev/null)" "$LD"
+eq "an unlisted config dir is not searched" "$(rl 2>/dev/null)" "$LA"
+ln -s "$LP/.claude/projects" "$LP/alt2"; mkdir -p "$LP/shared"; ln -s "$LP/.claude/projects" "$LP/shared/projects"
+ERR=$(rl AGENT_CLAUDE_CONFIG_DIRS="$LP/shared" 2>&1 >/dev/null)
+eq "one transcript through two config dirs is one candidate" "$ERR" ""
+
+for REF in "$LA" "worker" "session_short" "cse_01ABC" "cshk_" "https://example.com/code/session_$CSE" ""; do
+  OUT=$(rl 2>&1); RC=$?
+  eq "not a link ($REF) → 1, silent" "$RC:$OUT" "1:"
+done
+for REF in "https://claude.ai/code/session_short" "https://claude.ai/code/cshk_01AB?x=1" "https://claude.ai/code/"; do
+  OUT=$(rl 2>/dev/null); RC=$?; ERR=$(rl 2>&1 >/dev/null)
+  eq "claude.ai URL with an unreadable id ($REF) → 3, reason on stderr" "$RC:$OUT:${ERR:+err}" "3::err"
+done
+REF="https://claude.ai/code/session_01NOPENOPENOPENOPENOPENO"
+OUT=$(rl 2>/dev/null); RC=$?; ERR=$(rl 2>&1 >/dev/null)
+eq "link with no local transcript → 3, nothing on stdout" "$RC:$OUT" "3:"
+if [[ "$ERR" == *"on this machine"* ]]; then pass "no-match message says links resolve only for local transcripts"
+else fail "no-match message says links resolve only for local transcripts" "$ERR"; fi
+
+echo "resolve-workspace.sh (link)"
+eq "a link resolves to its session's workspace" \
+  "$(cd "$T" && run HOME="$LP" -- bash "$HOTLINE_DIR/skills/dial/scripts/resolve-workspace.sh" "https://claude.ai/code/session_$TIE" 2>/dev/null)" "$WS"
+ERR=$(cd "$T" && run HOME="$LP" -- bash "$HOTLINE_DIR/skills/dial/scripts/resolve-workspace.sh" "session_01NOPENOPENOPENOPENOPENO" 2>&1 >/dev/null)
+if [[ "$ERR" == *"on this machine"* ]]; then pass "resolve-workspace.sh refuses a link with no local transcript"
+else fail "resolve-workspace.sh refuses a link with no local transcript" "$ERR"; fi
+
 echo "switchboard server.js"
 if command -v node >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
   PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')

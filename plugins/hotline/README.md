@@ -50,6 +50,8 @@ You can also dial a specific Claude Code session directly:
 
 Dialing a session ID dials that **conversation**. Hotline reverse-looks up the transcript to find the workspace, boots the callee there, and resumes the session — so "what went wrong?" reaches a callee that was actually in the room rather than a stranger in the right directory. It **forks** by default, keeping hotline's protocol noise out of the original transcript; if you want to contribute to that session instead ("help that session fix its bug"), the agent passes `--no-fork` and the call lands in their transcript.
 
+A claude.ai session or share link (`https://claude.ai/code/session_…`, `cshk_…`) works anywhere a session ID does — dial's target and `--resume`, and `send` — as long as that session's transcript is on this machine: Remote Control records the link's id in the local transcript, and hotline resolves it to the session ID from there.
+
 A session ID already names its workspace, so there is no flag for "that repo, blank slate" — ask for the workspace instead:
 
 > "Dial my-repo and run the test suite."

@@ -54,7 +54,20 @@ def claude_config_dirs():
     proc = subprocess.run(['bash', str(SCRIPTS / 'claude-config-dirs.sh')], capture_output=True, text=True, check=True, env={**os.environ, 'HOME': str(HOME)})
     return [Path(d) for d in proc.stdout.splitlines() if d]
 
+def claude_link(ref):
+    # A claude.ai link becomes the local session it is bridged to; claude-config-dirs.sh
+    # owns that lookup for dial too. Exit 1 = not a link, so ref is returned unchanged.
+    proc = subprocess.run(['bash', '-c', 'source "$1/claude-config-dirs.sh"; hotline_claude_resolve_link "$2"', 'send', str(SCRIPTS), ref], capture_output=True, text=True, env={**os.environ, 'HOME': str(HOME)})
+    if proc.returncode == 1:
+        return ref
+    if proc.returncode:
+        raise Refusal(proc.stderr.strip() or f'claude.ai link lookup failed for {ref}')
+    if proc.stderr.strip():
+        print(proc.stderr.strip(), file=sys.stderr)
+    return proc.stdout.strip()
+
 def resolve(ref):
+    ref = claude_link(ref)
     rows = t3_rows()
     tid = ref.removeprefix('thread_')
     match = unique([t for t, _ in rows if t == tid], 'T3 thread')

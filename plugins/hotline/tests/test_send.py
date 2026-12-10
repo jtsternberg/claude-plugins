@@ -99,6 +99,30 @@ class SendTests(unittest.TestCase):
         os.environ['HOTLINE_CLAUDE_CONFIG_DIRS'] = f"{custom}:{self.home / 'link'}"
         self.assertEqual(send.resolve('env-sid')[1], 'env-sid')
 
+    def bridged(self, session, cse, seq=1):
+        p = self.home / '.claude/projects/-proj' / f'{session}.jsonl'
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open('a') as f:
+            f.write(json.dumps({'type': 'bridge-session', 'sessionId': session, 'bridgeSessionId': f'cse_{cse}', 'lastSequenceNum': seq}, separators=(',', ':')) + '\n')
+
+    def test_claude_ai_link_resolves_to_its_bridged_session(self):
+        cse = '01SENDSENDSENDSENDSEND77'
+        sid = '5bf84393-48ff-4352-8b52-eb5d05366066'
+        self.registry(5, 'linked', sid, '/tmp/linked')
+        self.bridged(sid, cse)
+        for ref in (f'https://claude.ai/code/session_{cse}', f'https://claude.ai/code/cshk_{cse}MoreShareKey?x=1', f'cse_{cse}'):
+            with self.subTest(ref=ref):
+                self.assertEqual(send.resolve(ref)[:2], ('claude', sid))
+
+    def test_claude_ai_link_without_local_transcript_refuses(self):
+        for ref in ('https://claude.ai/code/session_01NOPENOPENOPENOPENOPENO', 'https://claude.ai/code/session_short'):
+            with self.subTest(ref=ref), self.assertRaisesRegex(send.Refusal, 'claude.ai'):
+                send.resolve(ref)
+
+    def test_short_bare_prefix_is_not_a_link(self):
+        self.registry(6, 'session_short', 'named-sid', '/tmp/named')
+        self.assertEqual(send.resolve('session_short')[:2], ('claude', 'named-sid'))
+
     def test_transcript_reads_matched_config_dir_projects(self):
         cwd = self.home / 'proj'; cwd.mkdir()
         paths = send.transcript({'cwd': str(cwd), 'sessionId': 'sid'}, self.home / '.claude-alt')
