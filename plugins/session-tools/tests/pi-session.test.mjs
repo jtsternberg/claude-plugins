@@ -87,6 +87,7 @@ test('pi: identity comes from the header, the name from session_info', (t) => {
 	assert.equal(meta.title, 'Pi Session Name');
 	assert.equal(meta.version, null, 'session-format version 3 is not a CLI version');
 	assert.equal(meta.startedAt, '2026-12-11T18:48:21.507Z');
+	assert.equal(meta.lastAt, '2026-12-11T18:54:00.000Z', 'last entry timestamp — pi has no sessionId-bearing records');
 });
 
 test('pi: conversation survives, harness-injected skill and file bodies do not', (t) => {

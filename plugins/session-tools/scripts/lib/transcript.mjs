@@ -446,6 +446,7 @@ export function parseTranscript(filePath, opts = {}) {
 	// pi's header is type:"session" — metadata only, not part of its entry tree.
 	const piMeta = header.type === 'session' && header.id && 'cwd' in header ? header : null;
 	let firstObj = null, lastObj = null;
+	let lastTs = null;      // pi has no sessionId-bearing records to take it from
 	const titles = { custom: null, ai: null };
 
 	for (const line of lines) {
@@ -454,6 +455,7 @@ export function parseTranscript(filePath, opts = {}) {
 		if (!firstObj || !titles.custom) {
 			try {
 				const o = JSON.parse(line);
+				if (o && o.timestamp) lastTs = o.timestamp;
 				if (o && o.sessionId && o.message && !firstObj) firstObj = o;
 				if (o && o.sessionId && o.message) lastObj = o;
 				if (o && o.type === 'custom-title' && o.title) titles.custom = o.title;
@@ -466,6 +468,7 @@ export function parseTranscript(filePath, opts = {}) {
 		}
 		try {
 			const o = JSON.parse(line);
+			if (o && o.timestamp) lastTs = o.timestamp;
 			if (o && o.sessionId && o.message) lastObj = o;
 			if (o && o.type === 'custom-title' && o.title) titles.custom = o.title;
 			if (o && o.type === 'ai-title' && o.title) titles.ai = o.title;
@@ -484,6 +487,7 @@ export function parseTranscript(filePath, opts = {}) {
 		meta.harness = 'pi';
 		meta.version = null;                 // that 3 is pi's session-file version, not a CLI version
 		meta.parentSession = piMeta.parentSession || null;
+		meta.lastAt = lastTs;
 	}
 	return {
 		meta,
