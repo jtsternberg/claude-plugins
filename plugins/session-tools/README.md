@@ -319,7 +319,7 @@ node --test plugins/session-tools/tests/pi-session.test.mjs
 
 ### 🔎 sessions-find
 
-"Find the session where we X." Greps every transcript under each config dir's `projects/`, plus pi's `sessions/` store, for the event, then answers with session id, date, cwd, and a resume command — `claude --resume <id>`, `codex resume <id>`, or `pi --session <id>`. One file, no script — exact events like a clone or a PR are what semantic search misses.
+"Find the session where we X." Greps every transcript under each config dir's `projects/`, plus the pi and Codex `sessions/` stores, for the event, then answers with session id, date, cwd, and a resume command — `claude --resume <id>`, `codex resume <id>`, or `pi --session <id>`. One file, no script — exact events like a clone or a PR are what semantic search misses.
 
 For a pi hit, `pi --session <id>` resumes it in place (writing to it) and `pi --fork <id>`
 branches it into a new session file, leaving the original untouched.
@@ -327,6 +327,7 @@ branches it into a new session file, leaving the original untouched.
 ---
 
 ## Harnesses
+
 | Harness | Where sessions live | Resume |
 |---|---|---|
 | Claude Code | `<config-dir>/projects/<cwd-slug>/<session-id>.jsonl` | `claude --resume <id>` |
