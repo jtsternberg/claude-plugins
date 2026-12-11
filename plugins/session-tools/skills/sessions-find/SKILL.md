@@ -25,7 +25,7 @@ Transcripts live at `<config-dir>/projects/<cwd-slug>/<session-id>.jsonl`, where
 
 Gotchas:
 - Project folders start with `-` (`-Users-<name>-…`). Pass paths as `./-Users-…` or grep reads them as flags and silently matches nothing.
-- pi folders are slugs too (`--Users-JT-Code-x--`), and pi filenames are `<ISO-timestamp>_<id>.jsonl` — the id is after the last `_`, not the whole basename.
+- pi folders are slugs too (`--Users-<name>-Code-<repo>--`), and pi filenames are `<ISO-timestamp>_<id>.jsonl` — the id is after the last `_`, not the whole basename.
 - The session's cwd is often NOT the repo it touched. Search all projects, not just the repo's slug.
 - Your own session (and a hotline caller's) will match. Drop them.
 - grep here is ugrep: long bounded classes like `[^"]{0,150}` fail with "exceeds complexity limits". Keep them ≤ ~80.
