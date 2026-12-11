@@ -230,6 +230,11 @@ export function isSyntheticEntry(obj, strippedText, opts = {}) {
 export function parseLine(line, opts = {}) {
 	let obj;
 	try { obj = JSON.parse(line); } catch { return null; }
+	return parseEntry(obj, opts);
+}
+
+/** parseLine's body, for callers that already hold the record (the pi tree walk). */
+function parseEntry(obj, opts) {
 	if (!obj || typeof obj !== 'object') return null;
 	if (obj.isSidechain) return null;              // subagent chatter
 	if (SKIP_TYPES.has(obj.type)) return null;
@@ -251,6 +256,11 @@ export function parseLine(line, opts = {}) {
  if (obj.type === 'message' && obj.message) return parsePiEntry(obj, ts, opts);
  if (obj.type === 'compaction' && typeof obj.summary === 'string') {
   return { role: 'system', kind: 'compaction', ts, text: obj.summary.trim(), uuid: obj.id };
+ }
+ // pi's summary of the branch it left. Kept: on the active path it is the only record
+ // of what the abandoned branch tried.
+ if (obj.type === 'branch_summary' && typeof obj.summary === 'string') {
+  return { role: 'system', kind: 'branch', ts, text: obj.summary.trim(), uuid: obj.id };
  }
 
 	// Compaction boundary — Claude's own summary of everything before it. High
@@ -442,11 +452,11 @@ export function parseTranscript(filePath, opts = {}) {
 	const entries = [];
 	let header = {};
 	try { header = JSON.parse(lines.find(line => line.trim()) || '{}'); } catch { /* malformed first record */ }
+	// pi's header is type:"session" — metadata only, and its entries are a TREE, so it
+	// gets its own reader rather than a pass over this linear Claude/Codex loop.
+	if (header.type === 'session' && header.id && 'cwd' in header) return parsePiTranscript(filePath, lines, header, opts);
 	const codexMeta = header.type === 'session_meta' && header.payload?.id ? header : null;
-	// pi's header is type:"session" — metadata only, not part of its entry tree.
-	const piMeta = header.type === 'session' && header.id && 'cwd' in header ? header : null;
 	let firstObj = null, lastObj = null;
-	let lastTs = null;      // pi has no sessionId-bearing records to take it from
 	const titles = { custom: null, ai: null };
 
 	for (const line of lines) {
@@ -455,7 +465,6 @@ export function parseTranscript(filePath, opts = {}) {
 		if (!firstObj || !titles.custom) {
 			try {
 				const o = JSON.parse(line);
-				if (o && o.timestamp) lastTs = o.timestamp;
 				if (o && o.sessionId && o.message && !firstObj) firstObj = o;
 				if (o && o.sessionId && o.message) lastObj = o;
 				if (o && o.type === 'custom-title' && o.title) titles.custom = o.title;
@@ -468,7 +477,6 @@ export function parseTranscript(filePath, opts = {}) {
 		}
 		try {
 			const o = JSON.parse(line);
-			if (o && o.timestamp) lastTs = o.timestamp;
 			if (o && o.sessionId && o.message) lastObj = o;
 			if (o && o.type === 'custom-title' && o.title) titles.custom = o.title;
 			if (o && o.type === 'ai-title' && o.title) titles.ai = o.title;
@@ -480,20 +488,67 @@ export function parseTranscript(filePath, opts = {}) {
 
 	const meta = readMeta(filePath, firstObj, lastObj, titles);
 	if (codexMeta) { meta.sessionId = codexMeta.payload.id; meta.cwd = codexMeta.payload.cwd || null; meta.gitBranch = codexMeta.payload.git?.branch || null; meta.startedAt = codexMeta.timestamp || null; meta.harness = 'codex'; meta.limitations = ['Codex tool calls and outputs are omitted', 'Codex lifecycle and tail status are not fully classified']; }
-	if (piMeta) {
-		meta.sessionId = piMeta.id;
-		meta.cwd = piMeta.cwd || null;
-		meta.startedAt = piMeta.timestamp || meta.startedAt;
-		meta.harness = 'pi';
-		meta.version = null;                 // that 3 is pi's session-file version, not a CLI version
-		meta.parentSession = piMeta.parentSession || null;
-		meta.lastAt = lastTs;
-	}
 	return {
 		meta,
 		entries,
 		subagents: readSubagents(filePath),
 	};
+}
+
+/**
+ * Read a pi session along its ACTIVE BRANCH.
+ *
+ * pi entries form a tree (`id`/`parentId`) and `/tree` branches in place, so the file
+ * holds paths the session walked away from. Reading it linearly would mix abandoned
+ * branches into a catch-up. The leaf is the last entry written; follow `parentId` back
+ * to the root and emit that path in order. Two things ride along on it: a
+ * `branch_summary` entry (pi's summary of the branch it left) is kept, and a
+ * `context_edit` with `replacement: null` omits its target from the context.
+ */
+function parsePiTranscript(filePath, lines, header, opts) {
+	const byId = new Map();
+	let leaf = null;
+	let name = null;
+	for (const line of lines) {
+		if (!line.trim()) continue;
+		let o;
+		try { o = JSON.parse(line); } catch { continue; }
+		if (!o || typeof o !== 'object') continue;
+		if (o.type === 'session_info' && o.name) name = o.name;
+		if (!o.id) continue;
+		byId.set(o.id, o);
+		leaf = o;
+	}
+
+	const path = [];
+	const walked = new Set();
+	for (let cur = leaf; cur && cur.id && !walked.has(cur.id); cur = byId.get(cur.parentId)) {
+		walked.add(cur.id);
+		path.push(cur);
+	}
+	path.reverse();
+
+	const omitted = new Set();
+	for (const o of path) {
+		if (o.type === 'context_edit' && o.replacement === null && o.targetId) omitted.add(o.targetId);
+	}
+
+	const entries = [];
+	for (const o of path) {
+		if (omitted.has(o.id)) continue;
+		const e = parseEntry(o, opts);
+		if (e) entries.push(e);
+	}
+
+	const meta = readMeta(filePath, null, null, { custom: name, ai: null });
+	meta.sessionId = header.id;
+	meta.cwd = header.cwd || null;
+	meta.startedAt = header.timestamp || null;
+	meta.lastAt = leaf?.timestamp || null;
+	meta.parentSession = header.parentSession || null;
+	meta.version = null;               // that 3 is pi's session-file version, not a CLI version
+	meta.harness = 'pi';
+	return { meta, entries, subagents: [] };
 }
 
 /** Subagent dispatches, from the paired meta.json sidecars. Type + description only. */
@@ -562,8 +617,9 @@ export function mergeConversation(entries, opts = {}) {
 			continue;
 		}
 		// A compaction boundary passes through and breaks the merge, which is
-		// correct — it is a hard discontinuity in the conversation.
-		if (e.kind === 'compaction') { turns.push(e); continue; }
+		// correct — it is a hard discontinuity in the conversation. An abandoned-branch
+		// summary does the same, but only an archive asks for it (`boundaries`).
+		if (e.kind === 'compaction' || (opts.boundaries && e.kind === 'branch')) { turns.push(e); continue; }
 		if (e.role === 'user' && (e.kind === 'text' || e.kind === 'command')) {
 			const prev = turns[turns.length - 1];
 			// Replay dedupe: switching modes (e.g. /plan) re-submits the pending prompt,

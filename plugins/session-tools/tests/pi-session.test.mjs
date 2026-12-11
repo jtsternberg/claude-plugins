@@ -10,6 +10,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 import { parseTranscript, deriveSignals } from '../scripts/lib/transcript.mjs';
+import { formatDigest, formatMd } from '../scripts/lib/format.mjs';
 import { resolve } from '../scripts/lib/session-index.mjs';
 
 const cli = path.resolve('plugins/session-tools/scripts/export-session.mjs');
@@ -36,14 +37,19 @@ function sandbox(t) {
 	return home;
 }
 
+// Entries chain by parentId — pi stores a tree, and a reader that ignores it mixes
+// abandoned branches into the output. Each fixture starts a fresh chain at its header.
 let seq = 0;
-const entry = (message, extra = {}) => ({
-	type: 'message', id: 'e' + (++seq), parentId: null,
-	timestamp: '2026-12-11T18:50:00.000Z', message, ...extra,
-});
-const header = (id = SID, cwd = '/tmp/piproj') => ({
-	type: 'session', version: 3, id, timestamp: '2026-12-11T18:48:21.507Z', cwd,
-});
+let head = null;
+const header = (id = SID, cwd = '/tmp/piproj') => {
+	head = null;
+	return { type: 'session', version: 3, id, timestamp: '2026-12-11T18:48:21.507Z', cwd };
+};
+const chain = (rec) => { head = rec.id; return rec; };
+const entry = (message, extra = {}) =>
+	chain({ type: 'message', id: 'e' + (++seq), parentId: head, timestamp: '2026-12-11T18:50:00.000Z', message, ...extra });
+/** A non-message entry (compaction, session_info, model_change) — still on the branch. */
+const raw = (rec) => chain({ parentId: head, ...rec });
 
 /** Writes a pi session and returns its path. */
 function writeSession(home, id, records, slug = '-tmp-piproj') {
@@ -71,9 +77,9 @@ function fixture(id = SID) {
 		}),
 		entry({ role: 'toolResult', toolCallId: 'call_1', toolName: 'bash', isError: false, content: [{ type: 'text', text: 'OUTPUT BODY' }], timestamp: 5 }),
 		entry({ role: 'toolResult', toolCallId: 'call_2', toolName: 'edit', isError: true, content: [{ type: 'text', text: 'boom: no such file' }], timestamp: 6 }),
-		{ type: 'model_change', id: 'm1', parentId: null, timestamp: '2026-12-11T18:52:00.000Z', provider: 'anthropic', modelId: 'claude-sonnet-4-5' },
-		{ type: 'compaction', id: 'c1', parentId: null, timestamp: '2026-12-11T18:53:00.000Z', summary: 'SUMMARY TEXT', firstKeptEntryId: 'e1', tokensBefore: 50000 },
-		{ type: 'session_info', id: 's1', parentId: null, timestamp: '2026-12-11T18:54:00.000Z', name: 'Pi Session Name' },
+		raw({ type: 'model_change', id: 'm1', timestamp: '2026-12-11T18:52:00.000Z', provider: 'anthropic', modelId: 'claude-sonnet-4-5' }),
+		raw({ type: 'compaction', id: 'c1', timestamp: '2026-12-11T18:53:00.000Z', summary: 'SUMMARY TEXT', firstKeptEntryId: 'e1', tokensBefore: 50000 }),
+		raw({ type: 'session_info', id: 's1', timestamp: '2026-12-11T18:54:00.000Z', name: 'Pi Session Name' }),
 	];
 }
 
@@ -179,4 +185,49 @@ test('pi: the CLI digests a session found by id, labelling its turns Pi', (t) =>
 	const json = spawnSync(process.execPath, [cli, SID, '--format', 'json', '--no-judge', '--no-beads'], { encoding: 'utf8', env });
 	assert.equal(json.status, 0, json.stderr);
 	assert.equal(JSON.parse(json.stdout).meta.harness, 'pi');
+});
+
+// pi entries are a tree and /tree branches in place, so a session file holds paths it
+// walked away from. Reading it linearly mixed those into a catch-up.
+test('pi: reads the active branch only, keeping the abandoned-branch summary', (t) => {
+	const home = sandbox(t);
+	const records = [
+		header(),
+		entry({ role: 'user', content: 'first ask' }, { id: 'n1', timestamp: '2026-12-11T19:00:01.000Z' }),
+		entry({ role: 'assistant', content: [{ type: 'text', text: 'first answer' }] }, { id: 'n2', parentId: 'n1', timestamp: '2026-12-11T19:00:02.000Z' }),
+		entry({ role: 'assistant', content: [{ type: 'text', text: 'ABANDONED BRANCH TEXT' }] }, { id: 'n3', parentId: 'n2', timestamp: '2026-12-11T19:00:03.000Z' }),
+		raw({ type: 'branch_summary', id: 'n4', parentId: 'n1', fromId: 'n3', timestamp: '2026-12-11T19:00:04.000Z', summary: 'BRANCH SUMMARY TEXT' }),
+		entry({ role: 'user', content: 'rerouted ask' }, { id: 'n5', parentId: 'n4', timestamp: '2026-12-11T19:00:05.000Z' }),
+		entry({ role: 'assistant', content: [{ type: 'text', text: 'ACTIVE ANSWER' }] }, { id: 'n6', parentId: 'n5', timestamp: '2026-12-11T19:00:06.000Z' }),
+	];
+	const { entries, meta } = parseTranscript(writeSession(home, SID, records));
+	const all = entries.map(e => e.text || '').join('\n');
+	assert.match(all, /ACTIVE ANSWER/);
+	assert.match(all, /rerouted ask/);
+	assert.ok(!all.includes('ABANDONED BRANCH TEXT'), 'a branch the session left must not leak into a catch-up');
+	assert.match(all, /BRANCH SUMMARY TEXT/, 'its summary is the only trace of what that branch tried');
+	assert.equal(entries.find(e => e.kind === 'branch').role, 'system');
+	assert.equal(meta.lastAt, '2026-12-11T19:00:06.000Z', 'last activity is the leaf, not the abandoned tail');
+
+	const digest = formatDigest({ meta, entries, signals: deriveSignals(entries) });
+	assert.match(digest, /Abandoned branches/);
+	assert.match(digest, /BRANCH SUMMARY TEXT/);
+	assert.ok(!digest.includes('ABANDONED BRANCH TEXT'));
+
+	const md = formatMd({ meta, entries });
+	assert.match(md, /Branch abandoned/);
+	assert.match(md, /ACTIVE ANSWER/);
+	assert.ok(!md.includes('ABANDONED BRANCH TEXT'));
+});
+
+test('pi: a context_edit with a null replacement omits its target from the read', (t) => {
+	const home = sandbox(t);
+	const records = [
+		header(),
+		entry({ role: 'user', content: 'say the thing' }, { id: 'c1', timestamp: '2026-12-11T19:00:01.000Z' }),
+		entry({ role: 'assistant', content: [{ type: 'text', text: 'EDITED-away reply' }] }, { id: 'c2', parentId: 'c1', timestamp: '2026-12-11T19:00:02.000Z' }),
+		raw({ type: 'context_edit', id: 'c3', parentId: 'c2', timestamp: '2026-12-11T19:00:03.000Z', targetId: 'c2', replacement: null }),
+	];
+	const { entries } = parseTranscript(writeSession(home, SID, records));
+	assert.deepEqual(entries.map(e => e.text), ['say the thing']);
 });

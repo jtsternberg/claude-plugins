@@ -86,6 +86,10 @@ pi sessions are discovered under `$PI_CODING_AGENT_SESSION_DIR` when set, otherw
 id prefix like any other harness; the id is the part of the filename after the timestamp.
 A pi digest labels its agent turns `**Pi:**`, which is how you know which harness you read.
 
+pi stores entries as a tree and `/tree` branches in place, so only the **active branch** is
+read — the path from the last entry back to the root. Branches the session left are not
+mixed in; pi's own summaries of them appear under `## Abandoned branches`.
+
 pi tool calls, their errors, files touched and notable commands come through the normal
 signals. Two limits: thinking blocks are not rendered (and may be redacted), and a `!cmd`
 the user ran themselves appears only under `--format md`. Skill bodies and `@file`

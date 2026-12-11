@@ -173,6 +173,9 @@ export function formatDigest(data, opts = {}) {
 	const startCap = opts.compactionCap ?? 8000;
 
 	const convo = conversational(entries);
+	// pi keeps a summary of each branch it left; the active branch is all that is read,
+	// so these are the only trace of the abandoned paths.
+	const branches = entries.filter(e => e.kind === 'branch');
 
 	const build = (win, truncAt, timelinePrompts, compactionCap) => {
 		const recent = convo.slice(-win);
@@ -262,6 +265,13 @@ export function formatDigest(data, opts = {}) {
 			L.push('');
 		}
 
+		if (branches.length) {
+			L.push('## Abandoned branches');
+			L.push('_Branches this session left. What happened on them exists only as these summaries._');
+			L.push('');
+			for (const b of branches.slice(-3)) { L.push(trunc(b.text, compactionCap)); L.push(''); }
+		}
+
 		const timeline = renderTimeline(older, timelinePrompts);
 		if (timeline) { L.push(`## Earlier (compressed)`); L.push(timeline); L.push(''); }
 
@@ -330,8 +340,9 @@ export function formatMd(data) {
 	L.push(`- cwd \`${meta.cwd || '(unknown)'}\`${meta.gitBranch ? ` · branch \`${meta.gitBranch}\`` : ''}`);
 	L.push(`- ${meta.startedAt || '?'} → ${meta.lastAt || '?'}`);
 	L.push('');
-	for (const e of mergeConversation(entries, { attachToolResults: true })) {
+	for (const e of mergeConversation(entries, { attachToolResults: true, boundaries: true })) {
 		if (e.kind === 'compaction') { L.push('---', '', '### ⟲ Context compacted', '', e.text, ''); continue; }
+		if (e.kind === 'branch') { L.push('---', '', '### ⟲ Branch abandoned', '', e.text, ''); continue; }
 		L.push(renderTurn(e, 1e9, { archive: true, harness: meta.harness }), '');
 	}
 	return L.join('\n');
