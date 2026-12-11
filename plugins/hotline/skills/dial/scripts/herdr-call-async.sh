@@ -267,7 +267,7 @@ fi
 # Resolve the pane to split BEFORE creating any state: nothing to clean up if
 # there is no host to be had. check-herdr.sh has normally already proved this, but
 # this script is also a direct entry point.
-herdr_resolve_split_pane \
+herdr_resolve_split_pane "$CWD" \
   || die "no herdr pane could be resolved to host the callee: ${HERDR_CLI_ERR:-no diagnostic}"
 SPLIT_FROM="$HERDR_PANE"
 

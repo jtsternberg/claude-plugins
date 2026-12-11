@@ -311,6 +311,31 @@ out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
 [[ $rc -ne 0 && "$(jq -r '.error' <<<"$out" 2>/dev/null)" == *"no herdr pane"* ]]
 check "no pane at all → a plain error, no call dir minted" $? "rc=$rc out=$out"
 
+# An idle box (server up, zero panes) gets a workspace created rather than a refusal.
+t=$(new_env)
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_NO_PANES=until-workspace \
+      bash "$CHECK_HERDR" 2>/dev/null); rc=$?
+[[ $rc -eq 0 && "$(jq -r '.usable' <<<"$out" 2>/dev/null)" == "true" ]] \
+  && grep -q 'workspace create --label hotline --no-focus' "$t/herdr.log"
+check "herdr up with ZERO panes → a workspace is created and the preflight passes" $? \
+  "rc=$rc out=$out log=$(cat "$t/herdr.log" 2>/dev/null)"
+
+t=$(new_env)
+env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+    HERDR_STATE="$t/state" HERDR_STUB_NO_PANES=until-workspace \
+    bash "$HERDR_ASYNC" --cwd "$t/target" --prompt "hi" >/dev/null 2>&1
+grep -q "workspace create --label hotline --cwd $(cd "$t/target" && pwd -P) --no-focus" "$t/herdr.log"
+check "…and the launcher passes the dial's target dir as the new workspace's --cwd" $? \
+  "log=$(cat "$t/herdr.log" 2>/dev/null)"
+
+t=$(new_env)
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_NO_PANES=1 HERDR_STUB_WS_CREATE_FAIL=1 \
+      bash "$CHECK_HERDR" 2>/dev/null); rc=$?
+[[ $rc -ne 0 && "$(jq -r '.reason' <<<"$out" 2>/dev/null)" == *"workspace_create_failed"* ]]
+check "…a failed create reports herdr's own words, not the generic no-panes text" $? "rc=$rc out=$out"
+
 t=$(new_env)
 out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
       HERDR_STATE="$t/state" HERDR_PANE_ID="w1:p1" \

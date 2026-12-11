@@ -225,6 +225,30 @@ herdr_reachable() {
   herdr session list >/dev/null 2>&1
 }
 
+# herdr_first_pane_or_create <cwd|""> <no-pane-message> — HERDR_PANE ← the first
+# pane herdr lists. A server that is up with ZERO panes (the last pane was closed on
+# an idle box) has nothing to split and `agent start` cannot make a host, so one
+# workspace is created and the list re-read; only a create that fails, or a list
+# that is still empty, is an error. An unreachable or stopped server fails at
+# `pane list` and never reaches the create. <cwd> is omitted from the create when
+# empty (the preflight has no target dir), leaving herdr's own default.
+herdr_first_pane_or_create() {
+  local cwd="$1" empty_msg="$2"
+  local -a create=(workspace create --label hotline --no-focus)
+  [[ -n "$cwd" ]] && create+=(--cwd "$cwd")
+  herdr_cli pane list || return 1
+  HERDR_PANE=$(jq -r '.result.panes[0].pane_id // empty' <<<"$HERDR_CLI_OUT" 2>/dev/null || true)
+  [[ -n "$HERDR_PANE" ]] && return 0
+  herdr_cli "${create[@]}" || return 1
+  herdr_cli pane list || return 1
+  HERDR_PANE=$(jq -r '.result.panes[0].pane_id // empty' <<<"$HERDR_CLI_OUT" 2>/dev/null || true)
+  if [[ -z "$HERDR_PANE" ]]; then
+    HERDR_CLI_ERR="$empty_msg (and creating a workspace did not produce one)"
+    return 1
+  fi
+  return 0
+}
+
 # --- Where does a herdr callee live? -----------------------------------------
 # HERDR_PANE ← the pane to SPLIT for a herdr-hosted callee, chosen in this order:
 #   1. $HOTLINE_HERDR_PANE — an explicit override, and the seam the test suite
@@ -246,6 +270,8 @@ herdr_reachable() {
 # $HERDR_PANE_ID is skipped: it is the CALLER's own pane, on this machine, and a
 # remote `pane split` given it would fail or split a stranger's pane.
 #   0 — $HERDR_PANE holds the pane id; 1 — $HERDR_CLI_ERR says why not.
+# $1, optional — the dial's target dir, used only if an empty server needs a
+# workspace created to host the callee.
 HERDR_PANE=""
 herdr_resolve_split_pane() {
   HERDR_PANE=""
@@ -253,23 +279,14 @@ herdr_resolve_split_pane() {
     if [[ -n "${HOTLINE_HERDR_REMOTE_PANE:-}" ]]; then
       HERDR_PANE="$HOTLINE_HERDR_REMOTE_PANE"; return 0
     fi
-    herdr_cli pane list || return 1
-    HERDR_PANE=$(jq -r '.result.panes[0].pane_id // empty' <<<"$HERDR_CLI_OUT" 2>/dev/null || true)
-    if [[ -z "$HERDR_PANE" ]]; then
-      HERDR_CLI_ERR="the herdr server on $(hotline_remote_target) reported no panes, so there is nothing to split for the callee"
-      return 1
-    fi
-    return 0
+    herdr_first_pane_or_create "${1:-}" \
+      "the herdr server on $(hotline_remote_target) reported no panes, so there is nothing to split for the callee"
+    return $?
   fi
   if [[ -n "${HOTLINE_HERDR_PANE:-}" ]]; then HERDR_PANE="$HOTLINE_HERDR_PANE"; return 0; fi
   if [[ -n "${HERDR_PANE_ID:-}"      ]]; then HERDR_PANE="$HERDR_PANE_ID";      return 0; fi
-  herdr_cli pane list || return 1
-  HERDR_PANE=$(jq -r '.result.panes[0].pane_id // empty' <<<"$HERDR_CLI_OUT" 2>/dev/null || true)
-  if [[ -z "$HERDR_PANE" ]]; then
-    HERDR_CLI_ERR="herdr reported no panes, so there is nothing to split for the callee"
-    return 1
-  fi
-  return 0
+  herdr_first_pane_or_create "${1:-}" \
+    "herdr reported no panes, so there is nothing to split for the callee"
 }
 
 # Lowercase, one dash per run of anything else, trimmed, then cut to a budget.

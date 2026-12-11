@@ -132,6 +132,7 @@ trap cleanup EXIT
 #   HERDR_STATE               scratch dir the stub keeps its own memory in
 #   HERDR_STUB_SESSION_RC     exit code for `session list` (0 = a server is up)
 #   HERDR_STUB_NO_PANES=1     `pane list` reports an empty pane array
+#   HERDR_STUB_NO_PANES=until-workspace  …until `workspace create` has run, then one pane
 #   HERDR_STUB_PANE           the pane `pane list` reports (default w1:p1)
 #   HERDR_STUB_NEW_PANE       the pane `pane split` returns (default w1:p9)
 #   HERDR_STUB_SPLIT_FAIL=1   `pane split` returns a server error
@@ -222,7 +223,7 @@ case "$1 ${2:-}" in
     exit "${HERDR_STUB_SESSION_RC:-0}" ;;
 
   "pane list")
-    if [[ "${HERDR_STUB_NO_PANES:-}" == "1" ]]; then
+    if [[ "${HERDR_STUB_NO_PANES:-}" == "1" || ( "${HERDR_STUB_NO_PANES:-}" == "until-workspace" && ! -e "$ST/ws_created" ) ]]; then
       jq -nc '{id:"cli:pane:list",result:{panes:[],type:"pane_list"}}'
     else
       jq -nc --arg p "${HERDR_STUB_PANE:-w1:p1}" \
@@ -298,6 +299,7 @@ case "$1 ${2:-}" in
     exit 0 ;;
 
   "workspace create")
+    : > "$ST/ws_created"
     [[ "${HERDR_STUB_WS_CREATE_FAIL:-}" == "1" ]] && err workspace_create_failed "could not create"
     NW="${HERDR_STUB_NEW_WS:-w5}"
     jq -nc --arg ws "$NW" '{id:"cli:workspace:create",result:{type:"workspace_created",
