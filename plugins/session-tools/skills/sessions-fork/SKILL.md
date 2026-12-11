@@ -39,6 +39,27 @@ differently:
 > The source session is read-only: never resume it, never `--fork-session` it, never send
 > it input. Everything comes off disk.
 
+This works the same for a pi session (`~/.pi/agent/sessions`, or
+`$PI_CODING_AGENT_SESSION_DIR`). See "Continuing in pi" below for the one case where the
+right answer is a pi command rather than a report.
+
+## Continuing in pi
+
+A pi session is the one case where a user may want the work to continue *there* rather than
+the context imported here. Two commands, and only one of them is safe by default:
+
+- `pi --fork <id|path>` — branches into a **new** session file in the current directory and
+  leaves the original untouched. This is the default recommendation.
+- `pi --session <id>` — resumes the original interactively, which **writes to it**. Offer it
+  only when the user asked to carry on in that same session, and say so plainly first.
+
+Hand these to the user rather than running them: this skill has no permission to drive pi,
+and a fork launched from here would start a second live session in the middle of your own
+read. If you are told to script it, `pi --mode rpc --session <id|path>` opens the session
+and the RPC `fork` command branches it into a new session file — never write through a
+`--session` RPC connection without forking first. Nothing here is required for the ordinary
+read-and-report path — that stays a digest read.
+
 ## Argument
 
 First positional: the session to read — id, id-prefix, slug, title, or a claude.ai session link (`https://claude.ai/code/session_…`, a `…/cshk_…` share link, or bare `session_…`/`cshk_…`/`cse_…`; resolves only when that session's transcript is on this machine). If it's missing, run

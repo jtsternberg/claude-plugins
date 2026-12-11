@@ -133,6 +133,14 @@ nothing to relay.
 another one's context before starting unrelated work, ending on a check-in rather than a
 briefing about the target's pending state.
 
+## Harnesses
+
+The reader resolves any of the three session kinds, by id, id prefix, slug, or title:
+Claude Code transcripts (`$CLAUDE_CONFIG_DIR`, default `~/.claude`), Codex rollouts
+(`$CODEX_HOME`/`$CODEX_SESSIONS_DIR`), and pi sessions (`$PI_CODING_AGENT_SESSION_DIR`,
+default `~/.pi/agent/sessions`). A pi digest labels its agent turns `**Pi:**`; a Codex
+one carries a limitation line. Read-only applies to all three.
+
 ## Requirements
 
 Node 18+ (`node --version`). If missing, say so and stop — the digest cannot run.

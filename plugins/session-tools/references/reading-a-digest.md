@@ -78,3 +78,20 @@ transcript into a fresh context and costs a full prefill.
 ## Codex rollouts
 
 Codex sessions are discovered under `$CODEX_SESSIONS_DIR` when set, otherwise `sessions/` in `$CODEX_HOME` (default `~/.codex`). Set the owning home for another account. Resolve Codex rollouts by ID or ID prefix; Codex thread titles are not indexed. Conversation text is shown, but compaction, tool calls, tool outputs, and lifecycle events are not fully represented; inspect the original rollout for those. An UNKNOWN tail is not evidence that a session is finished or blocked.
+
+## pi sessions
+
+pi sessions are discovered under `$PI_CODING_AGENT_SESSION_DIR` when set, otherwise
+`~/.pi/agent/sessions/<cwd-slug>/<ISO-timestamp>_<session-id>.jsonl`. Resolve them by id or
+id prefix like any other harness; the id is the part of the filename after the timestamp.
+A pi digest labels its agent turns `**Pi:**`, which is how you know which harness you read.
+
+pi tool calls, their errors, files touched and notable commands come through the normal
+signals. Two limits: thinking blocks are not rendered (and may be redacted), and a `!cmd`
+the user ran themselves appears only under `--format md`. Skill bodies and `@file`
+attachments pi injects as user messages are stripped — if a prompt looks shorter than the
+session implies, that is why.
+
+Resuming is `pi --session <id>` (interactive, in that session's own working directory).
+Branching is `pi --fork <id>`, which writes a NEW session file and leaves the original
+untouched — the safe move whenever work should continue from that context.
