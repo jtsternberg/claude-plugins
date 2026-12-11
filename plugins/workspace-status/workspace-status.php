@@ -568,7 +568,7 @@ function generate_status_line($input_data) {
 
     $ssh_host = get_ssh_host();
     if ($ssh_host !== '') {
-        $segments[] = [124, 15, "@{$ssh_host}"];
+        $segments[] = [51, 236, "@{$ssh_host}"];
     }
 
     $model_info = $input_data['model'] ?? [];
