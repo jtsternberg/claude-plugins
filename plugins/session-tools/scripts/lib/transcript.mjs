@@ -4,7 +4,7 @@
 //
 // Codex rollouts and pi sessions are read here too (see parseLine / parsePiEntry),
 // because catch-up, fork and find must not each grow their own reader per harness.
-
+//
 // SOURCE OF TRUTH for reading transcripts FOR DISPLAY. One other implementation
 // shares that contract and must stay in sync with this file:
 //   - plugins/hotline/skills/switchboard/scripts/server.js  (Node)
