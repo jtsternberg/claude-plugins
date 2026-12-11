@@ -56,8 +56,9 @@ the context imported here. Two commands, and only one of them is safe by default
 Hand these to the user rather than running them: this skill has no permission to drive pi,
 and a fork launched from here would start a second live session in the middle of your own
 read. If you are told to script it, `pi --mode rpc --session <id|path>` opens the session
-and the RPC `fork` command branches it into a new session file — never write through a
-`--session` RPC connection without forking first. Nothing here is required for the ordinary
+and the RPC `clone` command copies its active branch into a new session file — never prompt
+through a `--session` RPC connection without cloning first. (RPC `fork` is a different
+operation: it takes an `entryId` and rewinds to that earlier user message.) Nothing here is required for the ordinary
 read-and-report path — that stays a digest read.
 
 ## Argument
