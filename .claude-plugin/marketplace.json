@@ -134,7 +134,7 @@
     {
       "name": "session-tools",
       "source": "./plugins/session-tools",
-      "description": "Tools for managing session transcripts — read and catch up on Claude Code and Codex sessions, fork context, generate Claude Code recaps, or leave a session breadcrumb. Shared transcript machinery lives at the plugin root so the skills cannot drift."
+      "description": "Tools for managing session transcripts — read and catch up on Claude Code, Codex, and pi sessions, fork context, generate Claude Code recaps, or leave a session breadcrumb. Shared transcript machinery lives at the plugin root so the skills cannot drift."
     },
     {
       "name": "work-with-media",

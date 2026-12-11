@@ -1,6 +1,6 @@
 # Session Tools
 
-Tools for working with Claude Code session transcripts stored under `~/.claude/projects/`. The fork and catch-up reader also finds Codex rollouts under `$CODEX_HOME/sessions` (default `~/.codex/sessions`) or `$CODEX_SESSIONS_DIR`. Codex output includes conversation text but omits tool calls and outputs; inspect the rollout for those. Recap them, catch up on one you abandoned, clean up, retitle, or otherwise make sense of what your past sessions contain.
+Tools for working with Claude Code session transcripts stored under `~/.claude/projects/`. The fork and catch-up reader also finds Codex rollouts under `$CODEX_HOME/sessions` (default `~/.codex/sessions`) or `$CODEX_SESSIONS_DIR`, and pi sessions under `$PI_CODING_AGENT_SESSION_DIR` (default `~/.pi/agent/sessions`). Codex output includes conversation text but omits tool calls and outputs; inspect the rollout for those. pi output includes tool calls, files touched and notable commands, labelled `**Pi:**`, and strips the skill bodies and `@file` attachments pi injects into user messages. Recap them, catch up on one you abandoned, clean up, retitle, or otherwise make sense of what your past sessions contain.
 
 ## Install
 
@@ -270,7 +270,8 @@ it reconstructs a session you left no note in.
 
 Three skills read transcripts — `sessions-catch-up`, `sessions-fork`, and
 `sessions-weekly-recap` — so the reader lives **once**, at the plugin root, not inside any
-one skill:
+one skill. It is also the only place that knows how a harness stores sessions, so pi and
+Codex support arrive in every reading skill at once:
 
 ```
 plugins/session-tools/
@@ -311,13 +312,31 @@ Covered by the repo-wide runner (`bash tests/run-all.sh`), or directly:
 
 ```bash
 node --test plugins/session-tools/tests/transcript.test.mjs
+node --test plugins/session-tools/tests/pi-session.test.mjs
 ```
 
 ---
 
 ### 🔎 sessions-find
 
-"Find the session where we X." Greps every transcript under each config dir's `projects/` for the event, then answers with session id, date, cwd, and a `claude --resume` command. One file, no script — exact events like a clone or a PR are what semantic search misses.
+"Find the session where we X." Greps every transcript under each config dir's `projects/`, plus pi's `sessions/` store, for the event, then answers with session id, date, cwd, and a resume command — `claude --resume <id>`, `codex resume <id>`, or `pi --session <id>`. One file, no script — exact events like a clone or a PR are what semantic search misses.
+
+For a pi hit, `pi --session <id>` resumes it in place (writing to it) and `pi --fork <id>`
+branches it into a new session file, leaving the original untouched.
+
+---
+
+## Harnesses
+| Harness | Where sessions live | Resume |
+|---|---|---|
+| Claude Code | `<config-dir>/projects/<cwd-slug>/<session-id>.jsonl` | `claude --resume <id>` |
+| Codex | `$CODEX_HOME/sessions` or `$CODEX_SESSIONS_DIR` | `codex resume <id>` |
+| pi | `$PI_CODING_AGENT_SESSION_DIR` (default `~/.pi/agent/sessions`), `<cwd-slug>/<ISO-timestamp>_<id>.jsonl` | `pi --session <id>`; fork with `pi --fork <id>` |
+
+All three resolve through the same reader, by id, id prefix, slug, or title. `self-recap`
+and `note-to-self` read no transcripts, so they are harness-agnostic already and need no
+per-harness work; `sessions-weekly-recap` is Claude Code only (it walks `<config-dir>/projects`
+and schedules `claude -p`).
 
 ---
 
