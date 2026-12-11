@@ -203,6 +203,35 @@ class Say(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(sp.call_args.args[0][0], "afplay")
 
+    def test_ctrl_c_during_playback_exits_130_without_traceback(self):
+        def interrupted(cmd, check):
+            raise KeyboardInterrupt
+        with TemporaryDirectory() as tmp, mock.patch.object(ph, "api", FakeOllama()), \
+                mock.patch.object(ph, "default_out", return_value=Path(tmp) / "p.wav"), \
+                mock.patch.object(ph.shutil, "which", return_value="/usr/bin/afplay"), \
+                mock.patch.object(ph.subprocess, "run", side_effect=interrupted):
+            code, _, err = run(["say", "Hi"])
+        self.assertEqual(code, 130)
+        self.assertNotIn("Traceback", err)
+
+    def test_ctrl_c_during_generation_exits_130(self):
+        with mock.patch.object(ph, "api", side_effect=KeyboardInterrupt), \
+                mock.patch.object(ph.shutil, "which", return_value="/bin/x"):
+            code, _, err = run(["say", "--out", "/tmp/x.wav", "Hi"])
+        self.assertEqual(code, 130)
+        self.assertNotIn("Traceback", err)
+
+    def test_broken_stdout_pipe_does_not_print_a_traceback(self):
+        class BrokenOut(io.StringIO):
+            def write(self, *a):
+                raise BrokenPipeError(32, "Broken pipe")
+        out = BrokenOut()
+        with mock.patch.object(ph, "api", FakeOllama()), \
+                mock.patch.object(ph.shutil, "which", return_value="/bin/x"), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = ph.main(["voices"])
+        self.assertEqual(code, 141)
+
     def test_missing_ffmpeg_fails_before_generating(self):
         fake = FakeOllama()
         with mock.patch.object(ph, "api", fake), \

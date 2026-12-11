@@ -10,7 +10,8 @@ Phonon has no native speed control — the API rejects any speed but 1 — so sp
 applied afterwards with ffmpeg's pitch-preserving atempo filter.
 
 Exit codes: 1 usage/runtime error, 2 Ollama or the Phonon model unavailable,
-3 voice not in the installed tag, 4 ffmpeg/afplay missing.
+3 voice not in the installed tag, 4 ffmpeg/afplay missing, 130 Ctrl-C,
+141 stdout pipe closed.
 """
 
 import argparse
@@ -358,8 +359,27 @@ def main(argv=None):
     except subprocess.CalledProcessError as e:
         print(f"error: {e.cmd[0]} failed with exit {e.returncode}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        # Ctrl-C while generating or playing is the user stopping it on purpose;
+        # a traceback would read as a crash.
+        return 130
+    except BrokenPipeError:
+        # The reader went away (e.g. `phonon.py voices | head`); exit quietly.
+        try:
+            sys.stdout.close()
+        except BrokenPipeError:
+            pass
+        return 141
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    finally:
+        # Python flushes stdout at interpreter shutdown, after our handlers have
+        # returned; a closed pipe would then print "Exception ignored" noise.
+        try:
+            sys.stdout.flush()
+        except (BrokenPipeError, ValueError):
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())

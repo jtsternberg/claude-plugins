@@ -83,4 +83,4 @@ the voice and the path; don't paste the JSON.
 
 1 usage/runtime error · 2 Ollama or model unavailable · 3 voice not in the tag (message
 suggests close names) · 4 ffmpeg or afplay missing (`brew install ffmpeg`; afplay is
-macOS-only, so use `--out` elsewhere).
+macOS-only, so use `--out` elsewhere) · 130 stopped by Ctrl-C · 141 stdout pipe closed.
