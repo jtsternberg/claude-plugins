@@ -31,8 +31,11 @@ function conversational(entries) {
 	return mergeConversation(entries).filter(e => e.kind !== 'compaction');
 }
 
+// Speaker label per harness — a pi session's agent turns are not Claude's.
+const HARNESS_LABEL = { codex: 'Codex', pi: 'Pi' };
+
 function renderTurn(e, truncAt, opts = {}) {
-	const who = e.role === 'user' ? '**You:**' : `**${opts.harness === 'codex' ? 'Codex' : 'Claude'}:**`;
+	const who = e.role === 'user' ? '**You:**' : `**${HARNESS_LABEL[opts.harness] || 'Claude'}:**`;
 	const lines = [];
 	const text = trunc(e.text, truncAt);
 	if (text) lines.push(`${who} ${text}`);

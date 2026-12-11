@@ -8,8 +8,9 @@
 //   2. name / slug / title → needs a cached index, since slugs and titles live
 //      INSIDE the files. Built by reading only the head + tail of each file.
 //
-// Claude filenames are session IDs; Codex rollout filenames end in the ID.
-// Duplicate IDs across distinct files are reported as ambiguous.
+// Claude filenames are session IDs; Codex rollout filenames end in the ID; pi
+// filenames are <ISO-timestamp>_<session-id>. Duplicate IDs across distinct files
+// are reported as ambiguous.
 // The encoded-cwd dir name is lossy (every non-alphanumeric collapses to '-'),
 // so cwd is always read OUT of the transcript, never decoded from the dir name.
 // =============================================================================
@@ -17,7 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { projectsRoots } from './transcript.mjs';
+import { projectsRoots, piSessionsRoot } from './transcript.mjs';
 
 // Resolved per call, so it follows the caller's HOME (tests run under a sandbox one).
 const indexPath = () => path.join(os.homedir(), '.claude', '.catchup-index.json');
@@ -59,13 +60,24 @@ function codexFiles() {
 	return files;
 }
 
+/** pi sessions: <session-dir>/<cwd-slug>/<ISO-timestamp>_<id>.jsonl. */
+function piFiles() {
+	const root = piSessionsRoot();
+	let dirs = [];
+	try { dirs = fs.readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => path.join(root, d.name)); } catch { return []; }
+	return dirs.flatMap(sessionFilesIn);
+}
+
 function sessionId(file) {
 	const base = path.basename(file, '.jsonl');
-	return base.match(/^rollout-.*-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i)?.[1] || base;
+	const codex = base.match(/^rollout-.*-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i)?.[1];
+	if (codex) return codex;
+	// pi prefixes the filename with a timestamp; a custom --session-id may follow it.
+	return base.replace(/^\d{4}-\d{2}-\d{2}T[\d-]+Z_/, '');
 }
 
 export function allSessionFiles() {
-	return [...new Set([...projectDirs().flatMap(sessionFilesIn), ...codexFiles()])];
+	return [...new Set([...projectDirs().flatMap(sessionFilesIn), ...codexFiles(), ...piFiles()])];
 }
 
 /** Read the first and last EDGE_BYTES of a file, returning complete lines only. */
@@ -108,6 +120,7 @@ export function describeFile(file) {
 		if (!o || typeof o !== 'object') continue;
 		if (!rec.cwd && o.cwd) rec.cwd = o.cwd;
 		if (o.type === 'session_meta') { rec.cwd ||= o.payload?.cwd || null; rec.gitBranch ||= o.payload?.git?.branch || null; }
+		if (o.type === 'session_info' && o.name) rec.title = o.name;   // pi's /name
 		if (o.gitBranch) rec.gitBranch = o.gitBranch;
 		if (o.slug) rec.slug = o.slug;
 		if (o.type === 'custom-title' && o.title) rec.title = o.title;

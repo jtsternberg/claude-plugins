@@ -2,6 +2,9 @@
 // transcript.mjs — the single source of truth for reading Claude Code session
 // transcripts (~/.claude/projects/<encoded-cwd>/<session-id>.jsonl).
 //
+// Codex rollouts and pi sessions are read here too (see parseLine / parsePiEntry),
+// because catch-up, fork and find must not each grow their own reader per harness.
+
 // SOURCE OF TRUTH for reading transcripts FOR DISPLAY. One other implementation
 // shares that contract and must stay in sync with this file:
 //   - plugins/hotline/skills/switchboard/scripts/server.js  (Node)
@@ -37,6 +40,16 @@
 //     `{ archive: true }`, which md/json parse with.
 //   - ~/.claude/todos/ is empty in 2.1.219; todo state must come from the last
 //     TodoWrite tool_use input in the transcript.
+//
+// Schema notes verified against pi 1.9.1 (2026-12), see pi's docs/session-format.md:
+//   - Location: <session-dir>/<cwd-slug>/<ISO-timestamp>_<session-id>.jsonl, where
+//     <session-dir> is $PI_CODING_AGENT_SESSION_DIR or ~/.pi/agent/sessions.
+//   - Conversation is type:"message" entries with the role NESTED under `message`;
+//     compaction is its own type:"compaction" entry carrying `summary`.
+//   - Tool names are lowercase (bash, read, edit, write) and their argument key is
+//     `path`, not `file_path`.
+//   - Skill bodies and @file attachments are injected as USER messages inside
+//     <skill …>/<file …> envelopes, so they must be stripped like harness noise.
 // =============================================================================
 
 import fs from 'node:fs';
@@ -106,11 +119,29 @@ export function stripSystemNoise(text) {
 	return out.trim();
 }
 
+// pi session store: $PI_CODING_AGENT_SESSION_DIR, else ~/.pi/agent/sessions.
+export function piSessionsRoot(env = process.env) {
+	return env.PI_CODING_AGENT_SESSION_DIR || path.join(os.homedir(), '.pi', 'agent', 'sessions');
+}
+
+// pi injects whole skill bodies and @file attachment contents as USER messages.
+// Both are large and neither is something the user typed.
+const PI_NOISE_PATTERNS = [
+	/<skill\b[^>]*>[\s\S]*?<\/skill>/g,
+	/<file\b[^>]*>[\s\S]*?<\/file>/g,
+];
+
+export function stripPiNoise(text) {
+	let out = stripSystemNoise(text);
+	for (const re of PI_NOISE_PATTERNS) out = out.replace(re, '');
+	return out.trim();
+}
+
 export function toolUseLabel(b, max = 120) {
 	const name = b.name || 'tool';
 	const inp = b.input || {};
 	let hint = '';
-	for (const k of ['command', 'file_path', 'pattern', 'skill', 'description', 'prompt']) {
+	for (const k of ['command', 'file_path', 'path', 'pattern', 'skill', 'description', 'prompt']) {
 		if (typeof inp[k] === 'string') { hint = inp[k]; break; }
 	}
 	hint = String(hint).replace(/\s+/g, ' ').slice(0, max);
@@ -215,6 +246,13 @@ export function parseLine(line, opts = {}) {
  }
  if (obj.type === 'compacted' && typeof obj.payload?.message === 'string') return { role: 'system', kind: 'compaction', ts, text: obj.payload.message };
 
+ // pi: one `message` entry per turn. Never collides with Claude, whose entries are
+ // typed by role (type:"user"/"assistant"), or with Codex's response_item.
+ if (obj.type === 'message' && obj.message) return parsePiEntry(obj, ts, opts);
+ if (obj.type === 'compaction' && typeof obj.summary === 'string') {
+  return { role: 'system', kind: 'compaction', ts, text: obj.summary.trim(), uuid: obj.id };
+ }
+
 	// Compaction boundary — Claude's own summary of everything before it. High
 	// value on catch-up, so it is kept in full.
 	if (obj.isCompactSummary === true) {
@@ -299,6 +337,67 @@ export function parseLine(line, opts = {}) {
 	return null;
 }
 
+/**
+ * One pi message entry → a normalized entry. Roles: user, assistant, toolResult,
+ * bashExecution (a `!cmd` the user ran), plus extension messages (custom,
+ * branchSummary, compactionSummary) and system, which carry no conversation.
+ */
+function parsePiEntry(obj, ts, opts) {
+	const m = obj.message;
+	const blocks = Array.isArray(m.content) ? m.content : [];
+	const raw = typeof m.content === 'string' ? m.content : textFromContent(m.content);
+
+	if (m.role === 'user') {
+		const text = stripPiNoise(raw);
+		if (!text) return null;
+		return { role: 'user', kind: 'text', ts, text, uuid: obj.id };
+	}
+
+	if (m.role === 'assistant') {
+		const parts = [];
+		const toolUses = [];
+		for (const b of blocks) {
+			if (!b) continue;
+			if (b.type === 'text' && b.text && b.text.trim()) parts.push(b.text);
+			if (b.type === 'toolCall') {
+				const tool = { name: b.name || 'tool', input: b.arguments || {} };
+				toolUses.push({ id: b.id, name: tool.name, input: tool.input, label: toolUseLabel(tool, opts.archive ? 400 : 120) });
+			}
+		}
+		if (!parts.length && !toolUses.length) return null;
+		return {
+			role: 'assistant', kind: 'text', ts, uuid: obj.id,
+			text: stripPiNoise(parts.join('\n\n')),
+			toolUses,
+			// pi spells it `toolUse`; the tail logic is written against Claude's spelling.
+			stopReason: m.stopReason === 'toolUse' ? 'tool_use' : (m.stopReason || null),
+		};
+	}
+
+	if (m.role === 'toolResult') {
+		const err = m.isError === true;
+		const result = [{ content: m.content, is_error: err }];
+		if (opts.archive) {
+			return {
+				role: 'tool', kind: err ? 'tool_error' : 'tool_result', ts, uuid: obj.id,
+				toolUseId: m.toolCallId || null, text: archiveToolResult(result),
+			};
+		}
+		// Same split as the Claude path: a body is dropped, an error is kept (capped).
+		if (!err) return { role: 'tool', kind: 'tool_result', ts, uuid: obj.id, text: '' };
+		return { role: 'tool', kind: 'tool_error', ts, uuid: obj.id, text: summarizeToolResult(result) };
+	}
+
+	// A `!cmd` the user ran themselves — the analogue of a slash-command turn: the
+	// archive records it, a catch-up card treats it as plumbing.
+	if (m.role === 'bashExecution' && opts.archive) {
+		const cmd = String(m.command || '').replace(/\s+/g, ' ').trim();
+		if (cmd) return { role: 'user', kind: 'command', ts, uuid: obj.id, text: `!${cmd}` };
+	}
+
+	return null;
+}
+
 /** Session identity + liveness. Pulled from the first message-bearing record. */
 export function readMeta(filePath, firstObj, lastObj, titles) {
 	let st = null;
@@ -341,8 +440,11 @@ export function parseTranscript(filePath, opts = {}) {
 	const raw = fs.readFileSync(filePath, 'utf8');
 	const lines = raw.split('\n');
 	const entries = [];
-	let codexMeta = null;
-	try { const first = JSON.parse(lines.find(line => line.trim()) || '{}'); if (first.type === 'session_meta' && first.payload?.id) codexMeta = first; } catch { /* malformed first record */ }
+	let header = {};
+	try { header = JSON.parse(lines.find(line => line.trim()) || '{}'); } catch { /* malformed first record */ }
+	const codexMeta = header.type === 'session_meta' && header.payload?.id ? header : null;
+	// pi's header is type:"session" — metadata only, not part of its entry tree.
+	const piMeta = header.type === 'session' && header.id && 'cwd' in header ? header : null;
 	let firstObj = null, lastObj = null;
 	const titles = { custom: null, ai: null };
 
@@ -356,6 +458,7 @@ export function parseTranscript(filePath, opts = {}) {
 				if (o && o.sessionId && o.message) lastObj = o;
 				if (o && o.type === 'custom-title' && o.title) titles.custom = o.title;
 				if (o && o.type === 'ai-title' && o.title) titles.ai = o.title;
+				if (o && o.type === 'session_info' && o.name) titles.custom = titles.custom || o.name;
 				const e = parseLine(line, opts);
 				if (e) entries.push(e);
 				continue;
@@ -366,6 +469,7 @@ export function parseTranscript(filePath, opts = {}) {
 			if (o && o.sessionId && o.message) lastObj = o;
 			if (o && o.type === 'custom-title' && o.title) titles.custom = o.title;
 			if (o && o.type === 'ai-title' && o.title) titles.ai = o.title;
+			if (o && o.type === 'session_info' && o.name) titles.custom = titles.custom || o.name;
 		} catch { /* ignore malformed */ }
 		const e = parseLine(line, opts);
 		if (e) entries.push(e);
@@ -373,6 +477,14 @@ export function parseTranscript(filePath, opts = {}) {
 
 	const meta = readMeta(filePath, firstObj, lastObj, titles);
 	if (codexMeta) { meta.sessionId = codexMeta.payload.id; meta.cwd = codexMeta.payload.cwd || null; meta.gitBranch = codexMeta.payload.git?.branch || null; meta.startedAt = codexMeta.timestamp || null; meta.harness = 'codex'; meta.limitations = ['Codex tool calls and outputs are omitted', 'Codex lifecycle and tail status are not fully classified']; }
+	if (piMeta) {
+		meta.sessionId = piMeta.id;
+		meta.cwd = piMeta.cwd || null;
+		meta.startedAt = piMeta.timestamp || meta.startedAt;
+		meta.harness = 'pi';
+		meta.version = null;                 // that 3 is pi's session-file version, not a CLI version
+		meta.parentSession = piMeta.parentSession || null;
+	}
 	return {
 		meta,
 		entries,
@@ -530,7 +642,8 @@ export function notableLine(command) {
 	return flat.length > 140 ? flat.slice(0, 140) + '…' : flat;
 }
 
-const EDIT_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit']);
+// Claude capitalizes its tools; pi does not.
+const EDIT_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit', 'edit', 'write']);
 const NOTABLE_CMD = /\b(git\s+(commit|push|rebase|merge|revert)|npm\s+(test|run\s+build)|composer\s+test|pytest|phpunit|node\s+--test|make\s+\w+|bd\s+dolt\s+push)\b/;
 
 export function deriveSignals(entries, subagents = []) {
@@ -548,8 +661,10 @@ export function deriveSignals(entries, subagents = []) {
 		if (e.kind === 'tool_error') { errors.push(e.text); continue; }
 		for (const t of e.toolUses || []) {
 			toolCounts.set(t.name, (toolCounts.get(t.name) || 0) + 1);
-			if (EDIT_TOOLS.has(t.name) && typeof t.input.file_path === 'string') files.add(t.input.file_path);
-			if (t.name === 'Bash' && typeof t.input.command === 'string') {
+			// pi's file tools name the argument `path`.
+			const filePath = typeof t.input.file_path === 'string' ? t.input.file_path : t.input.path;
+			if (EDIT_TOOLS.has(t.name) && typeof filePath === 'string') files.add(filePath);
+			if ((t.name === 'Bash' || t.name === 'bash') && typeof t.input.command === 'string') {
 				commands.push(t.input.command);
 				if (NOTABLE_CMD.test(t.input.command)) notable.push(notableLine(t.input.command));
 			}
@@ -621,6 +736,9 @@ export function deriveTailState(convo) {
 		}
 		if (last.stopReason === 'tool_use') {
 			return { state: 'mid-turn', detail: 'stopped mid tool-use — may have been interrupted' };
+		}
+		if (last.stopReason === 'aborted') {
+			return { state: 'mid-turn', detail: 'the response was aborted before it finished' };
 		}
 		// `closing` is what tail-judge.mjs asks a local model about; the regexes above
 		// only see a question that sits at the very end.
