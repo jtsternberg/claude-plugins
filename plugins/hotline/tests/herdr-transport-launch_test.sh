@@ -325,7 +325,7 @@ t=$(new_env)
 env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
     HERDR_STATE="$t/state" HERDR_STUB_NO_PANES=until-workspace \
     bash "$HERDR_ASYNC" --cwd "$t/target" --prompt "hi" >/dev/null 2>&1
-grep -q "workspace create --label hotline --cwd $(cd "$t/target" && pwd -P) --no-focus" "$t/herdr.log"
+grep -q "workspace create --label hotline --no-focus --cwd $(cd "$t/target" && pwd -P)" "$t/herdr.log"
 check "…and the launcher passes the dial's target dir as the new workspace's --cwd" $? \
   "log=$(cat "$t/herdr.log" 2>/dev/null)"
 
