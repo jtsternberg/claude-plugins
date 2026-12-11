@@ -34,6 +34,7 @@ Displays a dynamic status line at the bottom of your Claude Code terminal showin
 
 - **Model name**: Current Claude model in use
 - **Line 1 is powerline segments** (needs a Powerline-patched font):
+  - **SSH host** (only over SSH): red `@hostname` segment when `SSH_CONNECTION`, `SSH_CLIENT` or `SSH_TTY` is set. These come from the shell Claude Code started in, so a tmux session started over SSH keeps showing it after you reattach locally, and one started locally doesn't show it when you attach over SSH
   - **Model name**: Current Claude model in use
   - **Dirmap key** (optional): the shortest key in `~/.dirmap.json` whose path is the current directory; with no file or no match, the segment is hidden
   - **Current directory**: just the folder name when a dirmap key is shown, else the `~`-relative path, collapsed to `first/3/segs/‹‹N››/last/two` past 50 characters

@@ -58,6 +58,18 @@ function get_git_branch() {
 }
 
 /**
+ * Short hostname when Claude Code runs inside an SSH login, else ''.
+ * The SSH_* vars are inherited from the login shell, so a tmux/herdr session started over SSH
+ * keeps them after detach, and one started locally lacks them when attached over SSH.
+ */
+function get_ssh_host() {
+    if (getenv('SSH_CONNECTION') === false && getenv('SSH_CLIENT') === false && getenv('SSH_TTY') === false) {
+        return '';
+    }
+    return explode('.', (string)gethostname())[0];
+}
+
+/**
  * Terminal columns the text occupies, ignoring ANSI escapes.
  */
 function visible_width($text) {
@@ -553,6 +565,11 @@ function get_conversation_summary($transcript_path, $model) {
 function generate_status_line($input_data) {
     // Line 1 is drawn as powerline segments; cost and summary trail the last arrow.
     $segments = [];
+
+    $ssh_host = get_ssh_host();
+    if ($ssh_host !== '') {
+        $segments[] = [124, 15, "@{$ssh_host}"];
+    }
 
     $model_info = $input_data['model'] ?? [];
     $segments[] = [236, 51, $model_info['display_name'] ?? 'Claude'];
