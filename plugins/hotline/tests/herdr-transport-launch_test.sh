@@ -851,7 +851,7 @@ out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
 sf=$(grep 'agent start' "$t/herdr.log" 2>/dev/null | tail -1 | sed -n 's/.*--settings \([^ ]*\).*/\1/p')
 sf=$(eval "printf '%s' $sf")
 [[ -n "$sf" && -f "$sf" && "$(jq -c '.env|length' "$sf" 2>/dev/null)" == 40 \
-   && "$(stat -f %Lp "$sf" 2>/dev/null || stat -c %a "$sf")" == 600 \
+   && "$(file_mode "$sf")" == 600 \
    && "$(jq -r '.env.BIGVAR_7' "$sf")" == "value-number-7-padding-padding" ]]
 check "2000+ bytes of callee env: --settings is a 0600 file holding the env JSON" $? \
   "sf=$sf out=$out herdr calls: $(cat "$t/herdr.log" 2>/dev/null | cut -c1-400)"
@@ -868,6 +868,9 @@ check "an argv still over the limit (huge model) is refused naming bytes, 1024, 
   "err=$err herdr calls: $(cut -c1-200 "$t/herdr.log" 2>/dev/null)"
 
 t=$(new_env)
+# --agent codex dies on a PATH without codex before it reaches the length guard under test;
+# a dev Mac has codex installed, a CI runner does not.
+printf '#!/bin/sh\nexit 0\n' > "$t/bin/codex"; chmod +x "$t/bin/codex"
 out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
       HERDR_STATE="$t/state" HERDR_PANE_ID="w1:p1" HOTLINE_CALLEE_ENV="$big_env" \
       bash "$HERDR_ASYNC" --cwd "$t/target" --prompt "hi" --agent codex 2>/dev/null)
