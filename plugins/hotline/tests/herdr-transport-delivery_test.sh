@@ -53,99 +53,42 @@ out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
 [[ "$(jq -r '.delivered' <<<"$out" 2>/dev/null)" == "true" ]]
 check "a symlinked cwd is confirmed via the REALPATH transcript spelling too" $? "out=$out"
 
-# --- first contact's confirm clock (hotline-confirm-clock) -------------------
-# A fresh callee runs its SessionStart hooks before it takes the first turn, and
-# on a loaded host that is tens of seconds (live: nonce on transcript line 16,
-# ~18s after submit, against a 12s budget). A budget measured from SUBMIT reported
-# that landed order as undelivered, and a caller who believes it re-dials. The
-# clock is progress-based: it restarts whenever the transcript appears or another
-# SessionStart hook row lands, under a hard ceiling. Time here is poll ticks (the
-# stub `sleep` is the clock); the harness budget is 2 ticks, the ceiling 12.
-first_contact_run() {  # first_contact_run <scratch> <session> <nonce> → stdout json
-  local t="$1" sid="$2" nonce="$3"
-  printf '[CALL_ID: %s]\nthe work order\n' "$nonce" > "$t/payload.md"
-  printf '%s' "$sid" > "$t/state/session_id"
-  env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
-      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 \
-      HOTLINE_HERDR_FIRST_CONFIRM_CEILING_TRIES=12 \
-      bash "$HERDR_PROMPT" --agent hotline-c-1 --payload-file "$t/payload.md" \
-        --call-id "$nonce" --cwd "$t/target" --session "$sid" --first-contact 2>/dev/null
-}
-
+# --- first contact's budget vs. a slow-starting callee ----------------------
+# Claude Code creates the transcript in the SAME write as the first user row, and the
+# SessionStart hook rows go in with it — so nothing observable precedes the nonce, and
+# the only defence against slow hooks is a budget long enough to outlast them. The
+# stub clock is one tick per poll (0.3s): tick 80 = 24s, past the old 40-poll (12s)
+# budget and well inside the 300-poll (90s) one. (The harness exports a tiny budget for
+# speed; blanking it here is what exercises the real default.)
 t=$(new_env)
-SID="herdr-clock-1"; NONCE="c1c1c1c1c1c1c1c1"
+SID="herdr-late-1"; NONCE="1a2b3c4d5e6f7081"
 TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
-stub_tick_clock "$t" "$TRANS" "$NONCE"
-# Hooks keep finishing for 8 ticks (4x the 2-tick budget), THEN the payload lands.
-{ for _ in 1 2 3 4 5 6 7 8; do printf '%s\n' "$HOOK_ROW"; done; printf '%s\n' "$NONCE_ROW"; } > "$t/ticks.script"
-out=$(first_contact_run "$t" "$SID" "$NONCE")
+stub_late_landing "$t" "$TRANS" "$NONCE" 80
+printf '[CALL_ID: %s]\nwork\n' "$NONCE" > "$t/payload.md"
+printf '%s' "$SID" > "$t/state/session_id"
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HOTLINE_HERDR_FIRST_CONFIRM_TRIES= \
+      bash "$HERDR_PROMPT" --agent hotline-late-1 --payload-file "$t/payload.md" \
+        --call-id "$NONCE" --cwd "$t/target" --session "$SID" --first-contact 2>/dev/null)
 [[ "$(jq -r '.delivered' <<<"$out" 2>/dev/null)" == "true" \
    && "$(jq -r '.confirmed' <<<"$out" 2>/dev/null)" == "transcript" ]]
-check "first contact: payload landing after SessionStart hooks outlast the old budget is CONFIRMED" $? \
+check "first contact: hooks + nonce landing together at 24s (past the old 12s) is CONFIRMED" $? \
   "ticks=$(cat "$t/ticks.count" 2>/dev/null) out=$out"
 
-# The incident's own shape: hooks finish, then the first turn takes a further beat.
 t=$(new_env)
-SID="herdr-clock-2"; NONCE="c2c2c2c2c2c2c2c2"
+SID="herdr-late-2"; NONCE="2b3c4d5e6f708192"
 TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
-stub_tick_clock "$t" "$TRANS" "$NONCE"
-{ for _ in 1 2 3 4; do printf '%s\n' "$HOOK_ROW"; done; printf -- '-\n%s\n' "$NONCE_ROW"; } > "$t/ticks.script"
-out=$(first_contact_run "$t" "$SID" "$NONCE")
-[[ "$(jq -r '.confirmed' <<<"$out" 2>/dev/null)" == "transcript" ]]
-check "…hooks finish, then one more beat before the payload lands: confirmed" $? \
-  "ticks=$(cat "$t/ticks.count" 2>/dev/null) out=$out"
-
-# A callee that never takes the payload still fails, and fast: hooks that finish and
-# then silence cost only the normal budget past the last hook row.
-t=$(new_env)
-SID="herdr-clock-3"; NONCE="c3c3c3c3c3c3c3c3"
-TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
-stub_tick_clock "$t" "$TRANS" "$NONCE"
-{ for _ in 1 2 3; do printf '%s\n' "$HOOK_ROW"; done; } > "$t/ticks.script"
-out=$(first_contact_run "$t" "$SID" "$NONCE")
-[[ "$(jq -r '.delivered' <<<"$out" 2>/dev/null)" == "false" \
-   && "$(jq -r '.sent' <<<"$out" 2>/dev/null)" == "true" \
-   && "$(cat "$t/ticks.count" 2>/dev/null)" -le 6 ]]
-check "hooks finish, nonce never lands → sent:true delivered:false after the normal budget" $? \
-  "ticks=$(cat "$t/ticks.count" 2>/dev/null) out=$out"
-
-# No transcript at all (callee died): the old budget, not the ceiling.
-t=$(new_env)
-SID="herdr-clock-4"; NONCE="c4c4c4c4c4c4c4c4"
-TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
-stub_tick_clock "$t" "$TRANS" "$NONCE"
-: > "$t/ticks.script"
-out=$(first_contact_run "$t" "$SID" "$NONCE")
-[[ "$(jq -r '.delivered' <<<"$out" 2>/dev/null)" == "false" \
-   && "$(cat "$t/ticks.count" 2>/dev/null)" -le 3 ]]
-check "no transcript ever → fails in the old 2-tick budget, not the ceiling" $? \
-  "ticks=$(cat "$t/ticks.count" 2>/dev/null) out=$out"
-
-# A callee that keeps emitting hook rows forever is bounded by the CEILING.
-t=$(new_env)
-SID="herdr-clock-5"; NONCE="c5c5c5c5c5c5c5c5"
-TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
-stub_tick_clock "$t" "$TRANS" "$NONCE"
-for _ in $(seq 1 100); do printf '%s\n' "$HOOK_ROW"; done > "$t/ticks.script"
-out=$(first_contact_run "$t" "$SID" "$NONCE")
-[[ "$(jq -r '.delivered' <<<"$out" 2>/dev/null)" == "false" \
-   && "$(cat "$t/ticks.count" 2>/dev/null)" -le 12 ]]
-check "endless hook progress still fails at the hard ceiling (12 ticks here)" $? \
-  "ticks=$(cat "$t/ticks.count" 2>/dev/null) out=$out"
-
-# Follow-ups keep the flat budget: a transcript that already exists has no startup
-# to wait out, so the same slow-hook shape is NOT extended on a follow-up.
-t=$(new_env)
-SID="herdr-clock-6"; NONCE="c6c6c6c6c6c6c6c6"
-TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
-stub_tick_clock "$t" "$TRANS" "$NONCE"
-{ for _ in 1 2 3 4 5 6 7 8; do printf '%s\n' "$HOOK_ROW"; done; printf '%s\n' "$NONCE_ROW"; } > "$t/ticks.script"
-printf '[CALL_ID: %s]\nfollow-up\n' "$NONCE" > "$t/payload.md"; printf '%s' "$SID" > "$t/state/session_id"
-out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 \
-      bash "$HERDR_PROMPT" --agent hotline-c-1 --payload-file "$t/payload.md" \
-        --call-id "$NONCE" --cwd "$t/target" --session "$SID" 2>/dev/null)
-[[ "$(jq -r '.delivered' <<<"$out" 2>/dev/null)" == "false" ]]
-check "a follow-up (no --first-contact) keeps the flat 2-tick budget" $? "out=$out"
+stub_late_landing "$t" "$TRANS" "$NONCE" 0
+printf '[CALL_ID: %s]\nwork\n' "$NONCE" > "$t/payload.md"
+printf '%s' "$SID" > "$t/state/session_id"
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HOTLINE_HERDR_FIRST_CONFIRM_TRIES= \
+      bash "$HERDR_PROMPT" --agent hotline-late-2 --payload-file "$t/payload.md" \
+        --call-id "$NONCE" --cwd "$t/target" --session "$SID" --first-contact 2>/dev/null)
+ticks=$(cat "$t/ticks.count" 2>/dev/null || echo 0)
+[[ "$(jq -r '.delivered' <<<"$out" 2>/dev/null)" == "false" && "$ticks" -ge 295 && "$ticks" -le 305 ]]
+check "first contact: a nonce that never lands fails at the 300-poll budget (not sooner, not never)" $? \
+  "ticks=$ticks out=$out"
 
 # --- the argv exposure boundary (claude-plugins-bwu1) -----------------------
 # The repo rule is that payloads ride files or stdin, never argv (compounding.md,

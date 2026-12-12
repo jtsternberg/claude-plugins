@@ -271,21 +271,20 @@ check "…submitted through a FIXED remote command that reads stdin" $? \
 check "…so the work order never appears in the LOCAL ssh process's argv (86ka)" $? \
   "ssh hops: $(cat "$t/ssh.log" 2>/dev/null)"
 
-# First contact's progress-based clock rides the same hop: a remote callee's slow
-# SessionStart hooks must not turn a landed order into a failed delivery either. The
-# poll runs ON the remote box, so the fake clock is the stub `sleep` it executes.
+# First contact over ssh: the poll runs ON the remote box (the fake clock is the stub
+# `sleep` it executes), and the hop budget must be sized to the 300-poll budget, not the
+# 60s per-hop default — else ssh cuts the poll off before the nonce can land.
 t_keep=$t
 t=$(remote_delivery_env)
 RTRANS="$t/remote-home/.claude/projects/$(encode_cwd "$(cd "$t/target" && pwd -P)")/remote-sess-1.jsonl"
-stub_tick_clock "$t" "$RTRANS" rmt-nonce-3
-{ for _ in 1 2 3 4 5 6 7 8; do printf '%s\n' "$HOOK_ROW"; done; printf '%s\n' "$NONCE_ROW"; } > "$t/ticks.script"
+stub_late_landing "$t" "$RTRANS" rmt-nonce-3 80
 printf '[CALL_ID: rmt-nonce-3]\nwork\n' > "$t/payload.md"
 out=$(rcheck "$t" "HERDR_STUB_AGENT_ANY=1" "HERDR_STUB_OBSERVED_SID=remote-sess-1" \
-        "SSH_STUB_HOME=$t/remote-home" \
+        "SSH_STUB_HOME=$t/remote-home" "HOTLINE_HERDR_FIRST_CONFIRM_TRIES=" \
         -- "$HERDR_PROMPT" --agent p3b-agent --payload-file "$t/payload.md" \
            --call-id rmt-nonce-3 --cwd "$t/target" --session remote-sess-1 --first-contact)
 [[ "$(jq -r '.confirmed' <<<"$out" 2>/dev/null)" == "transcript" ]]
-check "a remote first contact whose hooks outlast the old budget is still CONFIRMED" $? \
+check "a remote first contact landing at 24s (past the old 12s) is CONFIRMED" $? \
   "ticks=$(cat "$t/ticks.count" 2>/dev/null) out=$out stderr=$(cat "$t/err.txt")"
 t=$t_keep
 

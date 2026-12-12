@@ -60,7 +60,7 @@
 # workspace UUID instead of making this script walk it again.
 #
 # --first-contact widens the TRANSCRIPT tier's budget (HOTLINE_CMUX_FIRST_CONFIRM_TRIES,
-# default 40 — 12s at the default cadence). A follow-up's proof is one append to a
+# default 300 — 90s at the default cadence). A follow-up's proof is one append to a
 # transcript already on disk; first contact waits for Claude Code to CREATE it, and a
 # live dial's transcript appeared ~1.4s after the paste, by which point the flat 3s
 # window had all but closed — a landed payload reported lost. Waiting longer can never
@@ -99,7 +99,7 @@ BASELINE_FILE=""
 CONFIRM_TRIES="${HOTLINE_PASTE_CONFIRM_TRIES:-10}"
 CONFIRM_SLEEP="${HOTLINE_PASTE_CONFIRM_SLEEP:-0.3}"
 # Named and sized like herdr-prompt.sh's, for the same reason — see --first-contact.
-FIRST_CONFIRM_TRIES="${HOTLINE_CMUX_FIRST_CONFIRM_TRIES:-40}"
+FIRST_CONFIRM_TRIES="${HOTLINE_CMUX_FIRST_CONFIRM_TRIES:-300}"
 FIRST_CONTACT=false
 AGENT_KIND="claude"
 # Settle between a paste and the Enter key event that submits it. The key event

@@ -738,8 +738,8 @@ check "SKILL.md's first-contact settle default matches herdr-prompt.sh" $? \
 check "SKILL.md's readiness-tries default matches herdr-prompt.sh" $? \
   "script: $(grep -o 'HOTLINE_HERDR_READY_TRIES:-[0-9]*' "$HERDR_PROMPT")"
 
-[[ "$SKILL_FLAT" == *'for a FIRST delivery (default 40,'* ]] \
-  && grep -q 'HOTLINE_HERDR_FIRST_CONFIRM_TRIES:-40}' "$HERDR_PROMPT"
+[[ "$SKILL_FLAT" == *'for a FIRST delivery (default 300,'* ]] \
+  && grep -q 'HOTLINE_HERDR_FIRST_CONFIRM_TRIES:-300}' "$HERDR_PROMPT"
 check "SKILL.md's first-contact confirm budget matches herdr-prompt.sh" $? \
   "script: $(grep -o 'HOTLINE_HERDR_FIRST_CONFIRM_TRIES:-[0-9]*' "$HERDR_PROMPT")"
 

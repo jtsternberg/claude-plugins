@@ -480,21 +480,3 @@ hotline_remote_confirm_nonce() {  # <nonce> <tries> <sleep> <remote-path>...
   HOTLINE_REMOTE_HOP_BUDGET="$saved"
   return $rc
 }
-
-# The first-contact twin of the above: the same progress-based clock, as ONE shell
-# program in ONE hop (the program lives in transcript-confirm.sh, shared with the
-# local poll). The hop budget is the CEILING's span, since that is the longest the
-# program can run.
-hotline_remote_confirm_nonce_progressive() {  # <nonce> <idle-tries> <sleep> <ceiling> <remote-path>...
-  local nonce="$1" tries="$2" nap="$3" ceil="$4"
-  shift 4
-  [[ -z "$nonce" || $# -eq 0 ]] && return 1
-  local cmd span rc saved="${HOTLINE_REMOTE_HOP_BUDGET:-}"
-  cmd="sh -c $(hotline_remote_shquote "$HOTLINE_CONFIRM_ADAPTIVE_SH") sh $(hotline_remote_shquote "$nonce" "$tries" "$nap" "$ceil" "$@")"
-  span=$(awk -v t="$ceil" -v s="$nap" 'BEGIN{printf "%d", (t*s)+20}' 2>/dev/null || echo 60)
-  [[ "$span" =~ ^[0-9]+$ ]] || span=60
-  HOTLINE_REMOTE_HOP_BUDGET="$span"
-  hotline_remote_run "$cmd"; rc=$?
-  HOTLINE_REMOTE_HOP_BUDGET="$saved"
-  return $rc
-}

@@ -632,13 +632,13 @@ STUBW
   chmod +x "$t/bin/herdr"
 }
 
-# A FAKE CLOCK for the confirmation poll. `sleep` becomes one tick: it counts itself
-# in <scratch>/ticks.count and, once `agent prompt` has been submitted, appends the
-# next row of <scratch>/ticks.script (a literal `-` is an idle tick; an exhausted
-# script idles forever) to <transcript>. No real waiting, and the transcript fills
-# on the poll's own cadence — a callee whose hooks and first turn take longer than
-# the budget, without a wall clock in the test. `@NONCE@` in a row is replaced.
-stub_tick_clock() {  # stub_tick_clock <scratch> <transcript> <nonce>
+# A FAKE CLOCK for the first-contact confirmation poll, shaped like Claude Code: the
+# transcript does not exist until the FIRST USER ROW, and its SessionStart hook rows
+# are written in that same write (file birth = first user row, seconds after the hooks
+# ran). `sleep` becomes one tick, counted in <scratch>/ticks.count once `agent prompt`
+# has been submitted; on tick <land-at> the hook rows and the nonce row appear in ONE
+# write. <land-at> 0 = never land. No real waiting.
+stub_late_landing() {  # stub_late_landing <scratch> <transcript> <nonce> <land-at>
   local t="$1"
   mkdir -p "$t/binsrc"; make_herdr_stub "$t/binsrc"; mv "$t/binsrc/herdr" "$t/bin/herdr-real"
   cat > "$t/bin/herdr" <<STUBW
@@ -650,18 +650,14 @@ STUBW
 #!/usr/bin/env bash
 [[ -e "$t/submitted" ]] || exit 0
 n=\$(cat "$t/ticks.count" 2>/dev/null || echo 0); n=\$((n + 1)); echo "\$n" > "$t/ticks.count"
-row=\$(sed -n "\${n}p" "$t/ticks.script" 2>/dev/null)
-[[ -z "\$row" || "\$row" == "-" ]] && exit 0
+[[ "$4" -gt 0 && "\$n" -eq "$4" ]] || exit 0
 mkdir -p "\$(dirname "$2")"
-printf '%s\\n' "\${row//@NONCE@/$3}" >> "$2"
+{ for _ in 1 2 3; do printf '%s\\n' '$HOOK_ROW'; done
+  printf '%s\\n' '{"type":"user","message":{"content":"[CALL_ID: $3] the work order"}}'; } >> "$2"
 STUBS
   chmod +x "$t/bin/herdr" "$t/bin/sleep"
 }
-
-# Rows as Claude Code writes them: a SessionStart hook's attachment lands when that
-# hook FINISHES; the payload lands as a user turn only after every hook has.
 HOOK_ROW='{"type":"attachment","attachment":{"type":"hook_success","hookName":"SessionStart:startup","hookEvent":"SessionStart","exitCode":0}}'
-NONCE_ROW='{"type":"user","isSidechain":false,"message":{"content":"[CALL_ID: @NONCE@] the work order"}}'
 
 # A `claude -p` stub, for the cases whose dial is expected to land on headless.
 stub_headless_claude() {  # <scratch>

@@ -447,8 +447,8 @@ would be a lie they discover hours later. Report `.detail` and `.recovery` as-is
   simply loaded, raise `HOTLINE_HERDR_READY_TRIES` / `HOTLINE_HERDR_FIRST_SETTLE`.
 
 **`stage: deliver` — the nonce never reached the callee's transcript**
-- On FIRST contact this is reported after a budget four times the follow-up one
-  (`HOTLINE_HERDR_FIRST_CONFIRM_TRIES`), because the transcript has to be *created*
+- On FIRST contact this is reported after the 90s first-contact budget
+  (`HOTLINE_HERDR_FIRST_CONFIRM_TRIES`, default 300), because the transcript has to be *created*
   rather than appended. Raise it before concluding a payload was lost on a loaded box.
 - **There is no screen fallback for herdr, by design.** A claude REPL is a
   full-screen alternate-screen TUI, and rows that leave the alternate screen never

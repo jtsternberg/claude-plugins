@@ -966,16 +966,12 @@ above still does that:
   (default 20, at `HOTLINE_PASTE_CONFIRM_SLEEP`'s cadence). Exhausting it refuses the
   delivery with `sent:false`, so nothing was submitted and a re-dial is safe.
 - **`HOTLINE_HERDR_FIRST_CONFIRM_TRIES=<n>`** — the transcript-confirmation budget
-  for a FIRST delivery (default 40, four times the follow-up budget). First contact
-  waits on the callee's transcript being *created*, not appended, so the follow-up
-  budget reported landed payloads as unconfirmed under load. It is an *idle* budget:
-  it restarts whenever the transcript appears or another SessionStart hook row lands
-  (the callee's hooks run before its first turn and can alone outlast 12s), bounded by the ceiling below.
-- **`HOTLINE_HERDR_FIRST_CONFIRM_CEILING_TRIES=<n>`** — the hard ceiling on that
-  first-contact poll (default 300 polls, 90s at the default cadence), so a wedged
-  callee still fails. Follow-ups keep the flat budget.
+  for a FIRST delivery (default 300, 90s at the default cadence). First contact
+  waits on the callee's transcript being *created*, not appended: Claude Code writes it
+  with the first user row, up to ~60s after the SessionStart hooks ran, so the
+  follow-up budget reported landed payloads as unconfirmed under load.
 - **`HOTLINE_CMUX_FIRST_CONFIRM_TRIES=<n>`** — the same first-contact transcript budget
-  for the cmux transport (default 40, at `HOTLINE_PASTE_CONFIRM_SLEEP`'s cadence).
+  for the cmux transport (default 300, at `HOTLINE_PASTE_CONFIRM_SLEEP`'s cadence).
   Follow-ups keep `HOTLINE_PASTE_CONFIRM_TRIES`.
 - **`HOTLINE_HERDR_BLOCKED_SETTLE=<seconds>`** — pause between the two reads that
   confirm a follow-up's cached agent is really `blocked` (default 1). That state
