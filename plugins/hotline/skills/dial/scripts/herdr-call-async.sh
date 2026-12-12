@@ -482,7 +482,21 @@ READY_POLL="${HOTLINE_HERDR_READY_POLL:-0.5}"
 CLAUDE_ARGS=(--session-id "$SESSION_ID_PRESET")
 [[ -n "$SESSION_NAME" ]] && CLAUDE_ARGS+=(-n "$SESSION_NAME")
 [[ -n "${HOTLINE_CLAUDE_MODEL:-}" ]] && CLAUDE_ARGS+=(--model "$HOTLINE_CLAUDE_MODEL")
-[[ -n "$CALLEE_SETTINGS" ]] && CLAUDE_ARGS+=(--settings "$CALLEE_SETTINGS")
+if [[ -n "$CALLEE_SETTINGS" ]]; then
+  # `agent start` TYPES this argv into the pane's shell, and a canonical-mode tty
+  # drops a line past 1024 bytes (MAX_CANON) — a dozen env vars of inline JSON
+  # got there. `claude --settings` takes a file path as well as a JSON string.
+  # A remote callee keeps the inline JSON: the file would have to exist on that
+  # box, and the guard below refuses an over-long line before anything is typed.
+  if hotline_remote_active; then
+    CLAUDE_ARGS+=(--settings "$CALLEE_SETTINGS")
+  else
+    CALLEE_SETTINGS_FILE="$CALL_DIR/callee-settings.json"
+    ( umask 077; printf '%s\n' "$CALLEE_SETTINGS" > "$CALLEE_SETTINGS_FILE" )
+    chmod 600 "$CALLEE_SETTINGS_FILE" 2>/dev/null || true
+    CLAUDE_ARGS+=(--settings "$CALLEE_SETTINGS_FILE")
+  fi
+fi
 # Opt-in via HOTLINE_DANGEROUSLY_SKIP_PERMISSIONS — see README. A hotline callee
 # lands in an unattended pane, so without this it stalls on the first permission
 # gate (which herdr at least reports honestly as `blocked`). Off by default; it is
@@ -516,6 +530,28 @@ if [[ "$AGENT_KIND" == "codex" ]]; then
   AGENT_ARGS=("${CODEX_ARGS[@]}")
 else
   AGENT_ARGS=("${CLAUDE_ARGS[@]}")
+fi
+
+# THE GUARD: never type a line the tty will truncate. Conservative bound: each arg
+# %q-quoted (herdr's own quoting is not knowable from here), the binary name, the
+# separating spaces, and 64 bytes of slack.
+LINE_LIMIT=1000
+_line_len=$(( ${#AGENT_KIND} + 64 ))
+_big_arg=""; _big_len=0; _prev=""; _big_flag=""
+for _a in "${AGENT_ARGS[@]}"; do
+  _q=$(printf '%q' "$_a")
+  _line_len=$(( _line_len + ${#_q} + 1 ))
+  if (( ${#_q} > _big_len )); then
+    _big_len=${#_q}
+    if [[ "$_a" == -*=* ]]; then _big_flag="${_a%%=*}"
+    elif [[ "$_a" == -* ]]; then _big_flag="$_a"
+    elif [[ "$_prev" == -* ]]; then _big_flag="$_prev"
+    else _big_flag="$_a"; fi
+  fi
+  _prev="$_a"
+done
+if (( _line_len > LINE_LIMIT )); then
+  fail_async "refusing to start the $AGENT_KIND agent: its command line would be about ${_line_len} bytes once typed into the pane, over the 1024-byte canonical tty line limit (guard at ${LINE_LIMIT}); largest argument: ${_big_flag} (${_big_len} bytes). Shorten it (a shorter model name, fewer HOTLINE_CALLEE_ENV / HOTLINE_CODEX_ARGS entries)."
 fi
 
 # herdr's own startup budget. It blocks until the agent is interactive-ready, so

@@ -753,7 +753,9 @@ settings_from_herdr_log() {  # <log> — the --settings value of the `agent star
   line=$(grep 'agent start' "$1" 2>/dev/null | tail -1)
   eval "argv=($line)"
   for a in ${argv[@]+"${argv[@]}"}; do
-    [[ "$prev" == "--settings" ]] && { printf '%s' "$a"; return; }
+    # A local dial hands claude a FILE path (a long inline line is truncated by the
+    # pane's tty); read it back so the assertions stay about the env block.
+    [[ "$prev" == "--settings" ]] && { if [[ -f "$a" ]]; then cat "$a"; else printf '%s' "$a"; fi; return; }
     prev="$a"
   done
 }
@@ -813,5 +815,50 @@ out=$(dial "$t" HERDR_PANE_ID="w1:p1" HOTLINE_CALLEE_ENV="AGENTIC_DEV_RUN=7" \
       -- --target "$t/target" --mode work_order --prompt "hi" --transport herdr --boot-timeout 5)
 [[ "$(jq -r .status <<<"$out")" == "connected" && "$(jq -r .callee_env <<<"$out")" == "settings" ]]
 check "dial over herdr reports callee_env=settings" $? "out=$out stderr=$(cat "$t/err.txt" 2>/dev/null)"
+
+# --- the typed line: a canonical tty drops past 1024 bytes ---------------------
+# `agent start` TYPES the argv into the pane's shell. Inline settings JSON from a
+# big HOTLINE_CALLEE_ENV overran it in production, so --settings is a 0600 file.
+big_env=""
+for i in $(seq 1 40); do big_env+="BIGVAR_$i=value-number-$i-padding-padding "; done
+t=$(new_env)
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_PANE_ID="w1:p1" HOTLINE_CALLEE_ENV="$big_env" \
+      bash "$HERDR_ASYNC" --cwd "$t/target" --prompt "hi" 2>/dev/null)
+sf=$(grep 'agent start' "$t/herdr.log" 2>/dev/null | tail -1 | sed -n 's/.*--settings \([^ ]*\).*/\1/p')
+sf=$(eval "printf '%s' $sf")
+[[ -n "$sf" && -f "$sf" && "$(jq -c '.env|length' "$sf" 2>/dev/null)" == 40 \
+   && "$(stat -f %Lp "$sf" 2>/dev/null || stat -c %a "$sf")" == 600 \
+   && "$(jq -r '.env.BIGVAR_7' "$sf")" == "value-number-7-padding-padding" ]]
+check "2000+ bytes of callee env: --settings is a 0600 file holding the env JSON" $? \
+  "sf=$sf out=$out herdr calls: $(cat "$t/herdr.log" 2>/dev/null | cut -c1-400)"
+
+t=$(new_env)
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_PANE_ID="w1:p1" \
+      HOTLINE_CLAUDE_MODEL="$(printf 'm%.0s' $(seq 1 1200))" \
+      bash "$HERDR_ASYNC" --cwd "$t/target" --prompt "hi" 2>/dev/null)
+cd_=$(jq -r .call_dir <<<"$out"); err=$(jq -r .error "$cd_/error.txt" 2>/dev/null)
+[[ "$err" == *"1024"* && "$err" == *"--model"* && "$err" =~ [0-9]+\ bytes && -f "$cd_/done" ]] \
+  && ! grep -q 'agent start' "$t/herdr.log" 2>/dev/null
+check "an argv still over the limit (huge model) is refused naming bytes, 1024, --model; no agent start" $? \
+  "err=$err herdr calls: $(cut -c1-200 "$t/herdr.log" 2>/dev/null)"
+
+t=$(new_env)
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_PANE_ID="w1:p1" HOTLINE_CALLEE_ENV="$big_env" \
+      bash "$HERDR_ASYNC" --cwd "$t/target" --prompt "hi" --agent codex 2>/dev/null)
+cd_=$(jq -r .call_dir <<<"$out"); err=$(jq -r .error "$cd_/error.txt" 2>/dev/null)
+[[ "$err" == *"1024"* && "$err" == *"codex"* ]] && ! grep -q 'agent start' "$t/herdr.log" 2>/dev/null
+check "codex env as -c overrides over the limit is refused before agent start" $? \
+  "err=$err herdr calls: $(cut -c1-200 "$t/herdr.log" 2>/dev/null)"
+
+t=$(new_env)
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_PANE_ID="w1:p1" \
+      bash "$HERDR_ASYNC" --cwd "$t/target" --prompt "$(printf 'long work order line %.0s' $(seq 1 300))" 2>/dev/null)
+grep -q 'agent start' "$t/herdr.log" 2>/dev/null && [[ ! -f "$(jq -r .call_dir <<<"$out")/error.txt" ]]
+check "a multi-KB prompt is pasted, not typed: the line guard never sees it" $? \
+  "out=$out herdr calls: $(cut -c1-200 "$t/herdr.log" 2>/dev/null)"
 
 herdr_suite_finish

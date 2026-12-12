@@ -9,9 +9,11 @@
 # argv hotline builds. Settings `env` is applied to the process claude runs, and its
 # Bash tool inherits it (verified on CC 2.1.289).
 #
-# Inline JSON rather than a settings file: a herdr --remote callee runs on another
-# box, where a local file path means nothing, and argv already crosses that hop
-# shell-quoted. The values are on argv, so `ps` shows them — the knob is for markers
+# Inline JSON except for a LOCAL herdr dial, which passes a 0600 file in the call dir
+# instead: herdr types its argv into a tty that drops lines over 1024 bytes. A
+# herdr --remote callee runs on another box, where a local file path means nothing,
+# and argv already crosses that hop shell-quoted; the launcher's line guard
+# refuses one that is too long. The values are on argv, so `ps` shows them — the knob is for markers
 # (a pipeline role, a run id), not secrets, and the dial skill says so.
 #
 # Only a FRESH claude process receives it. A follow-up typed into a live callee does
