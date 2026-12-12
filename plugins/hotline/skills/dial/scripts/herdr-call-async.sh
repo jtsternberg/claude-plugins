@@ -482,6 +482,12 @@ READY_POLL="${HOTLINE_HERDR_READY_POLL:-0.5}"
 CLAUDE_ARGS=(--session-id "$SESSION_ID_PRESET")
 [[ -n "$SESSION_NAME" ]] && CLAUDE_ARGS+=(-n "$SESSION_NAME")
 [[ -n "${HOTLINE_CLAUDE_MODEL:-}" ]] && CLAUDE_ARGS+=(--model "$HOTLINE_CLAUDE_MODEL")
+# Extra claude argv, whitespace-split (no quoting). dial.sh has already refused any
+# flag hotline sets itself, so nothing here can shadow the pinned session id.
+if [[ -n "${HOTLINE_CLAUDE_ARGS:-}" ]]; then
+  read -r -a _claude_extra <<<"$HOTLINE_CLAUDE_ARGS"
+  CLAUDE_ARGS+=("${_claude_extra[@]}")
+fi
 if [[ -n "$CALLEE_SETTINGS" ]]; then
   # `agent start` TYPES this argv into the pane's shell, and a canonical-mode tty
   # drops a line past 1024 bytes (MAX_CANON) — a dozen env vars of inline JSON

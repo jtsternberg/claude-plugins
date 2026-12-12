@@ -939,4 +939,22 @@ check "an unconfirmable FOLLOW-UP errors at stage=deliver, telling the caller no
 check "…and never launches a second callee behind it" $? \
   "herdr calls: $(cat "$t/herdr.log" 2>/dev/null)"
 
+# --- HOTLINE_CLAUDE_ARGS may not carry a flag hotline itself sets ------------
+for bad in "--model=x" "--session-id abc" "-n foo" "--settings {}" "--resume abc" "--allowedTools=Read"; do
+  t=$(new_env)
+  out=$(dial "$t" "HERDR_PANE_ID=w1:p1" HOTLINE_CLAUDE_ARGS="--strict-mcp-config $bad" \
+          -- --target "$t/target" --mode quick --prompt x --transport herdr --detached)
+  [[ "$(jq -r '.stage' <<<"$out" 2>/dev/null)" == "args" \
+     && "$(jq -r '.detail' <<<"$out" 2>/dev/null)" == *HOTLINE_CLAUDE_ARGS* ]] \
+    && ! grep -q 'agent start' "$t/herdr.log" 2>/dev/null
+  check "HOTLINE_CLAUDE_ARGS carrying '$bad' is an args error, nothing launched" $? "out=$out"
+done
+t=$(new_env)
+wrap_herdr_transcript "$t" unused
+out=$(dial "$t" "HERDR_PANE_ID=w1:p1" HOTLINE_CLAUDE_ARGS="--strict-mcp-config" \
+        -- --target "$t/target" --mode work_order --prompt x --transport herdr --boot-timeout 5)
+[[ "$(jq -r '.status' <<<"$out" 2>/dev/null)" == "connected" ]] \
+  && grep -q -- '--strict-mcp-config' "$t/herdr.log"
+check "a clean HOTLINE_CLAUDE_ARGS dials through and reaches the launch" $? "out=$out"
+
 herdr_suite_finish

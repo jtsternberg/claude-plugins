@@ -78,6 +78,11 @@
 # A re-dial reuses the cached agent of the same kind; a dead agent or kind mismatch
 # starts a fresh callee and is named in .fallbacks.
 # HOTLINE_CODEX_MODEL sets `codex -m`; HOTLINE_CODEX_ARGS adds raw codex argv.
+# HOTLINE_CLAUDE_ARGS is the claude counterpart: raw extra argv for a claude callee
+# on every transport, whitespace-split (no quoting), e.g. --strict-mcp-config to
+# start with no MCP servers. A fresh callee only — a follow-up into a live agent
+# ignores it. A flag hotline sets itself (--session-id, -n, --model, --settings,
+# --resume, --allowedTools, …) is an args error: it would shadow the pinned call.
 #
 # HOTLINE_TRANSPORT_AUTO=1 is the one way herdr is chosen WITHOUT --transport: it
 # is an opt-in setting, and even then only inside a herdr pane and only when the
@@ -631,6 +636,17 @@ CCD_EXPLICIT=false
 [[ -n "${HOTLINE_CLAUDE_CONFIG_DIR:-}" ]] && CCD_EXPLICIT=true
 CCD_LAUNCH=""
 if [[ "$AGENT_KIND" == claude ]]; then
+  # A flag hotline sets itself would shadow it: a second --session-id loses the
+  # pinned id the whole call is read back by; --resume/-n/--settings/--model would
+  # silently override the call's own continuation, label, env and model.
+  read -r -a _ca_words <<<"${HOTLINE_CLAUDE_ARGS:-}"
+  for _ca in ${_ca_words[@]+"${_ca_words[@]}"}; do
+    case "$_ca" in
+      --session-id|--session-id=*|-n|--name|--name=*|--model|--model=*|--settings|--settings=*|--resume|--resume=*|-r|-c|--continue|--fork-session|--allowedTools|--allowedTools=*|--allowed-tools|--allowed-tools=*|--append-system-prompt-file|--append-system-prompt-file=*|--dangerously-skip-permissions)
+        emit_error args "HOTLINE_CLAUDE_ARGS carries '$_ca', a flag hotline sets itself" \
+          "Remove it from HOTLINE_CLAUDE_ARGS and use hotline's own knob instead (HOTLINE_CLAUDE_MODEL, --label, --resume, --tools, HOTLINE_CALLEE_ENV, HOTLINE_DANGEROUSLY_SKIP_PERMISSIONS, HOTLINE_CLAUDE_APPEND_SYSTEM_PROMPT_FILE)." ;;
+    esac
+  done
   if $CCD_EXPLICIT; then
     [[ -z "$REMOTE_TARGET" ]] || emit_error args \
       "HOTLINE_CLAUDE_CONFIG_DIR selects a local Claude account, and a --remote callee runs on $REMOTE_TARGET's own account" \

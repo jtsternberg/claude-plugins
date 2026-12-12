@@ -1583,6 +1583,18 @@ else
   fail "--agent codex: launch line is codex (update check off, env + extra args), no claude flags, no preset" "launch=$launch"
 fi
 
+# --- HOTLINE_CLAUDE_ARGS reaches the claude launch line ---
+tmp=$(mktemp -d "$TMP_ROOT"/hotline-claude-args-XXXXXX)
+call_dir=$(HOTLINE_CLAUDE_ARGS="--strict-mcp-config" run_detached_launch "$tmp")
+launch=$(cat "$(cat "$call_dir/launch_script.txt" 2>/dev/null)" 2>/dev/null || echo "")
+last=$(printf '%s\n' "$launch" | tail -1)
+if [[ "$last" == claude\ * && "$last" == *" --strict-mcp-config"* ]]; then
+  pass "HOTLINE_CLAUDE_ARGS lands on the cmux claude launch line"
+else
+  fail "HOTLINE_CLAUDE_ARGS lands on the cmux claude launch line" "launch=$launch"
+fi
+rm -rf "$tmp" "$call_dir"
+
 # Account-pinned resume: inspect the actual launcher output, including spaces.
 [[ -f "$call_dir/launch_script.txt" ]] && rm -f "$(cat "$call_dir/launch_script.txt")"
 rm -rf "$tmp" "$call_dir"

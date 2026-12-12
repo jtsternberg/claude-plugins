@@ -843,6 +843,14 @@ Set these in `~/.claude/settings.json`'s `"env"` block or the shell:
 - **`HOTLINE_FORCE_HEADLESS=1`** — every dial takes the headless transport,
   regardless of cmux. Same destination as the per-call `--headless`.
 - **`HOTLINE_CLAUDE_MODEL=opus`** — model override for the callee.
+- **`HOTLINE_CLAUDE_ARGS="<args>"`** — claude callees only: extra claude argv on
+  every transport (herdr, `--remote`, cmux, headless), whitespace-split (no
+  quoting). `HOTLINE_CLAUDE_ARGS=--strict-mcp-config` starts the callee with no
+  MCP servers — it drops every server from the target repo's `.mcp.json` plus the
+  user- and plugin-level ones, so skip it for a callee that needs one. Applies to
+  a fresh callee (including a dead-agent fallback); a follow-up into a live agent
+  ignores it. A flag hotline sets itself (`--session-id`, `-n`/`--name`, `--model`,
+  `--settings`, `--resume`, `--allowedTools`, …) is an `args` error.
 - **`HOTLINE_CLAUDE_APPEND_SYSTEM_PROMPT_FILE=<path>`** — appends the file's
   contents to the callee's system prompt (`claude --append-system-prompt-file`),
   for steering the callee's behavior — e.g. an "Opus 5" operating prompt. Passed

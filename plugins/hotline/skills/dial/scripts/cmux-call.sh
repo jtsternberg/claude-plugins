@@ -266,6 +266,10 @@ chmod 700 "$LAUNCH_SCRIPT"
   printf 'claude'
   # Model override, baked in at write time from the caller's env.
   [[ -n "${HOTLINE_CLAUDE_MODEL:-}" ]] && printf ' --model %q' "$HOTLINE_CLAUDE_MODEL"
+  if [[ -n "${HOTLINE_CLAUDE_ARGS:-}" ]]; then
+    read -r -a _claude_extra <<<"$HOTLINE_CLAUDE_ARGS"
+    printf ' %q' "${_claude_extra[@]}"
+  fi
   # Callee system-prompt override, baked in the same way. The FILE form, never
   # the raw --append-system-prompt string: a multi-line prompt on argv is
   # readable via `ps`, the leak the work-order payload is kept off argv to avoid.

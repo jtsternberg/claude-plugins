@@ -892,4 +892,15 @@ jq -e '.env == {FWD_HELPER:"!/home/u/bin/gh-app-token git-credential", FWD_EMPTY
 check "forwarded values with a space, a '!' and an empty string cross the ssh hop intact" $? \
   "out=$out settings=$settings herdr calls: $(cat "$t/herdr.log" 2>/dev/null)"
 
+# HOTLINE_CLAUDE_ARGS rides the remote `agent start` argv the way --model does.
+t=$(remote_env)
+out=$(rcheck "$t" HERDR_PANE_ID="w1:p1" HOTLINE_CLAUDE_MODEL=opus \
+      HOTLINE_CLAUDE_ARGS="--strict-mcp-config" \
+      -- "$HERDR_ASYNC" --cwd "$t/target" --prompt "hi")
+line=$(grep 'agent start' "$t/herdr.log" 2>/dev/null | tail -1)
+eval "argv=($line)"
+[[ " ${argv[*]} " == *" --strict-mcp-config "* && " ${argv[*]} " == *" --model opus "* ]]
+check "HOTLINE_CLAUDE_ARGS reaches a --remote claude launch beside --model" $? \
+  "out=$out herdr calls: $line"
+
 herdr_suite_finish

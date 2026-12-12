@@ -180,6 +180,17 @@ log=$(tr -d '\\' < "$t/herdr.log")
 check "HOTLINE_DANGEROUSLY_SKIP_PERMISSIONS / _CLAUDE_MODEL / --tools all reach claude" $? \
   "herdr calls: $log"
 
+# --- HOTLINE_CLAUDE_ARGS: raw extra claude argv, whitespace-split ------------
+t=$(new_env)
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_PANE_ID="w1:p1" \
+      HOTLINE_CLAUDE_ARGS="--strict-mcp-config --foo bar" \
+      bash "$HERDR_ASYNC" --cwd "$t/target" --prompt "hi" 2>/dev/null)
+log=$(tr -d '\\' < "$t/herdr.log")
+[[ "$log" == *"--strict-mcp-config --foo bar"* && "$log" == *"--session-id"* ]]
+check "HOTLINE_CLAUDE_ARGS reaches the herdr claude argv, beside hotline's own flags" $? \
+  "herdr calls: $log"
+
 # --- the busy-pane race ----------------------------------------------------
 t=$(new_env)
 out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \

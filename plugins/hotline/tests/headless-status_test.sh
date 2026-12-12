@@ -107,6 +107,21 @@ run_headless $'the docs show:\n> STATUS: BLOCKED'
   && pass "headless: a quoted BLOCKED is not the callee's STATUS" \
   || fail "headless: a quoted BLOCKED is not the callee's STATUS" "rc=$RC out=$OUT"
 
+# HOTLINE_CLAUDE_ARGS reaches the headless claude argv.
+cat > "$TMP/bin/claude" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$ARGV_FILE"
+cat >/dev/null
+jq -nc '{type:"result",session_id:"sess-h",result:"ok\n\nSTATUS: DONE"}'
+STUB
+env PATH="$TMP/bin:$PATH" HOME="$TMP/home" HOTLINE_CALL_HOME="$TMP/calls" ARGV_FILE="$TMP/argv.txt" \
+  HOTLINE_CLAUDE_ARGS="--strict-mcp-config" \
+  bash "$DIAL_SCRIPTS/headless-call-async.sh" --cwd "$TMP/target" --prompt "do it" >/dev/null 2>&1
+for _ in $(seq 1 50); do [[ -s "$TMP/argv.txt" ]] && break; sleep 0.1; done
+grep -qx -- '--strict-mcp-config' "$TMP/argv.txt" 2>/dev/null \
+  && pass "headless: HOTLINE_CLAUDE_ARGS reaches the claude argv" \
+  || fail "headless: HOTLINE_CLAUDE_ARGS reaches the claude argv" "argv=$(cat "$TMP/argv.txt" 2>/dev/null)"
+
 echo ""
 echo "headless-status: $PASS passed, $FAIL failed"
 if [[ $FAIL -gt 0 ]]; then printf '  - %s\n' "${FAILED[@]}"; exit 1; fi
