@@ -20,6 +20,12 @@ HOOK="$(cd "$(dirname "$0")/.." && pwd)/hooks/scripts/session-start.sh"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 POST_COMPACT="$ROOT/hooks/scripts/post-compact-nudge.sh"
 
+# A live Pi session exports PI_SESSION_ID/PI_SESSION_FILE into every bash call,
+# and session-info.sh's Pi branch reads them before the ancestry walk — which
+# would silently break the cache and missing-marker cases below when the
+# suite runs under Pi. Scrub them so the fixtures control the environment.
+unset PI_SESSION_ID PI_SESSION_FILE
+
 PASS=0; FAIL=0
 pass() { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
 fail() { FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; }
@@ -71,6 +77,16 @@ for harness in claude codex; do
 		fail "session-info reads a cache below a $harness ancestor"
 	fi
 done
+
+# Pi exports the session env into every bash call instead of running hooks —
+# session-info.sh reads it directly: no cache, no ancestry walk.
+if OUT=$(cd "$TMP" && env PI_SESSION_ID=pi-session PI_SESSION_FILE="$TMP/pi.jsonl" \
+	bash "$SESSION_INFO") \
+	&& [ "$OUT" = "{\"session_id\":\"pi-session\",\"transcript_path\":\"$TMP/pi.jsonl\",\"cwd\":\"$TMP\"}" ]; then
+	pass "session-info reads the Pi env without a cache"
+else
+	fail "session-info reads the Pi env without a cache"
+fi
 
 for shape in claude codex; do
 	case "$shape" in

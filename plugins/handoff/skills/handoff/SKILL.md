@@ -44,7 +44,7 @@ Sections, in order:
 8. **Session** — run:
 
    ```bash
-   # Codex: this path resolves under Claude Code; substitute the directory containing this SKILL.md.
+   # Codex and Pi: this resolves under Claude Code; substitute the directory containing this SKILL.md.
    SKILL_DIR="${CLAUDE_SKILL_DIR}"
    bash "$SKILL_DIR/scripts/session-info.sh"
    ```
@@ -56,7 +56,7 @@ Sections, in order:
 After saving, generate the harness-specific pickup command with the identifier just saved:
 
 ```bash
-# Codex: this path resolves under Claude Code; substitute the directory containing this SKILL.md.
+# Codex and Pi: this resolves under Claude Code; substitute the directory containing this SKILL.md.
 SKILL_DIR="${CLAUDE_SKILL_DIR}"
 bash "$SKILL_DIR/scripts/generate-command.sh" "<identifier>"
 ```

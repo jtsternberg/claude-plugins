@@ -40,8 +40,10 @@ if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
   command_name="/handoff:${action}"
 elif [ -n "${CODEX_THREAD_ID:-}" ]; then
   command_name="\$handoff:${action}"
+elif [ -n "${PI_SESSION_ID:-}" ]; then
+  command_name="/skill:${action}"
 else
-  printf 'Cannot determine harness: CLAUDE_CODE_SESSION_ID and CODEX_THREAD_ID are both unset.\n' >&2
+  printf 'Cannot determine harness: CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID, and PI_SESSION_ID are all unset.\n' >&2
   exit 1
 fi
 

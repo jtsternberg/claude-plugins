@@ -19,7 +19,7 @@ Check whether the file already exists. If it does, read it in full first to unde
 Generate the harness-specific pickup command for the absolute file path:
 
 ```bash
-# Codex: this path resolves under Claude Code; substitute the directory containing the handoff SKILL.md.
+# Codex and Pi: this resolves under Claude Code; substitute the directory containing the handoff SKILL.md.
 SKILL_DIR="${CLAUDE_SKILL_DIR}"
 bash "$SKILL_DIR/scripts/generate-command.sh" "<absolute path to this file>"
 ```

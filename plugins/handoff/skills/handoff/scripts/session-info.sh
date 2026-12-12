@@ -5,11 +5,21 @@
 # The handoff plugin's SessionStart and PostCompact hooks write the cache to
 # /tmp/claude-handoff/<agent-pid>.json. This script walks its own process
 # ancestry to find the Claude Code or Codex PID (same approach as hotline's
-# session-fingerprint.sh) and prints the matching cache file.
+# session-fingerprint.sh) and prints the matching cache file. Under Pi there
+# are no hooks — the exported PI_SESSION_ID/PI_SESSION_FILE env is the source
+# instead (checked before the walk, below).
 #
 # Exits 0 silently on any miss — hooks not installed (standalone skill
 # install), cache expired, or no claude ancestor. Callers treat empty
 # output as "session info unavailable".
+
+# Pi has no hook install path; instead it exports PI_SESSION_ID and
+# PI_SESSION_FILE into every bash call, so the env is the whole source.
+if [ -n "${PI_SESSION_ID:-}" ]; then
+  printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s"}\n' \
+    "$PI_SESSION_ID" "${PI_SESSION_FILE:-}" "$PWD"
+  exit 0
+fi
 
 pid=$$
 while [ -n "$pid" ] && [ "$pid" != "1" ] && [ "$pid" != "0" ]; do

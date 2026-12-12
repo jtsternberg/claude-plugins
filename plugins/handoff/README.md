@@ -38,6 +38,8 @@ Claude Code: `/handoff:pickup-handoff [<bd-issue-id> | <path>]`
 
 Codex: `$handoff:pickup-handoff [<bd-issue-id> | <path>]`
 
+Pi: `/skill:pickup-handoff <bd-issue-id> | <path>`
+
 Resume work from a handoff in a fresh session.
 
 **Pass the identifier when you have one** — `/handoff:pickup-handoff myproject-20xu` in Claude Code or `$handoff:pickup-handoff myproject-20xu` in Codex — and it resolves that handoff in a single lookup. The `handoff` skill detects the active harness and prints the correct command when it saves, and the session-start notice lists the identifier per finding, so it's almost always available. Without it, pickup has to search (branch/descriptive `HANDOFF*.md` → open `pending-handoff:` bd issues), which is guesswork once more than one handoff is open.
@@ -56,6 +58,8 @@ Installed automatically with the plugin (`hooks/hooks.json`):
 - **Post-compaction** (`PostCompact`, `manual`/`auto`): refreshes that cache and prints a one-line reminder to run `/handoff:handoff` in Claude Code or `$handoff:handoff` in Codex. If the hook cannot distinguish the harness safely, it gives a neutral instruction instead of guessing. It is a dedicated post-compaction event, so the nudge runs once rather than also using `SessionStart`'s `compact` source.
 
 Codex requires a review/trust decision before a newly installed or changed plugin command hook runs. Open `/hooks` and trust the `handoff` hook definition before treating startup or compaction behavior as enabled. Claude Code does not use Codex's hook trust gate.
+
+Pi has no hook install path for this plugin, so the hooks never run there — no session-start notice, no compaction nudge, no cache file. Instead, the skills read Pi's exported `PI_SESSION_ID`/`PI_SESSION_FILE` directly: `session-info.sh` prints them as the Session section, and `generate-command.sh` emits the `/skill:…` pickup form. Pi caches skills per session, so after editing a skill mid-session run `/reload` before retrying it.
 
 Hook scripts are pure bash with no hard dependencies and degrade silently on any failure.
 

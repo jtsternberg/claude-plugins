@@ -4,6 +4,10 @@ set -uo pipefail
 SCRIPT="$(cd "$(dirname "$0")/.." && pwd)/skills/handoff/scripts/generate-command.sh"
 [ -f "$SCRIPT" ] || { echo "cannot find generator at $SCRIPT" >&2; exit 1; }
 
+# A live Pi session exports PI_SESSION_ID into every bash call; scrub it so the
+# fixtures below (not the caller's harness) decide which branch runs.
+unset PI_SESSION_ID
+
 PASS=0; FAIL=0
 pass() { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
 fail() { FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; }
@@ -24,6 +28,13 @@ if [ "$out" = "\$handoff:pickup-handoff proj-123" ]; then
   pass "Codex emits dollar-command invocation"
 else
   fail "Codex invocation was: $out"
+fi
+
+out=$(run_clean env PI_SESSION_ID=pi-session bash "$SCRIPT" proj-123)
+if [ "$out" = '/skill:pickup-handoff proj-123' ]; then
+  pass "Pi emits skill invocation"
+else
+  fail "Pi invocation was: $out"
 fi
 
 out=$(run_clean env CLAUDE_CODE_SESSION_ID=claude-session CODEX_THREAD_ID=codex-thread \

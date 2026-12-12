@@ -538,6 +538,16 @@ review/PR time; the `publish-release` runbook runs that scan at ship time.
   with `set -m` (or `os.setsid`) plus `kill -INT -$pgid`. The pre-existing termination
   test used SIGTERM to sidestep exactly this, which is why nothing caught the real
   interrupt defect. (claude-plugins-929u, 903b9fd)
+- **When a script grows a new harness-detection env marker, every suite asserting
+  its branches scrubs that marker from the caller's live harness.** A live session
+  exports its markers (`CLAUDE_CODE_SESSION_ID`, and now `PI_SESSION_ID`) into every
+  bash call a suite spawns, so the caller's harness — not the fixture — decides the
+  branch, and marker-driven cases pass on one machine and fail on another. Grep a
+  changed suite for the new marker and `unset` it at the top (or in the suite's
+  `run_clean`-style env scrubber) the moment the script learns to read it.
+  (handoff Pi support, claude-plugins-okr8; the pre-existing `run_clean` in
+  `plugins/handoff/tests/generate-command_test.sh` is the same leak, caught for
+  the Claude/Codex markers)
 
 ## Process
 
