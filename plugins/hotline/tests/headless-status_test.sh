@@ -122,6 +122,17 @@ grep -qx -- '--strict-mcp-config' "$TMP/argv.txt" 2>/dev/null \
   && pass "headless: HOTLINE_CLAUDE_ARGS reaches the claude argv" \
   || fail "headless: HOTLINE_CLAUDE_ARGS reaches the claude argv" "argv=$(cat "$TMP/argv.txt" 2>/dev/null)"
 
+# An all-whitespace value launches like unset, under macOS's bash 3.2 (`set -u`
+# + an empty array expansion dies "unbound variable" there).
+rm -f "$TMP/argv.txt"
+env PATH="$TMP/bin:$PATH" HOME="$TMP/home" HOTLINE_CALL_HOME="$TMP/calls" ARGV_FILE="$TMP/argv.txt" \
+  HOTLINE_CLAUDE_ARGS="  " \
+  /bin/bash "$DIAL_SCRIPTS/headless-call-async.sh" --cwd "$TMP/target" --prompt "do it" >/dev/null 2>"$TMP/ws-err.txt"
+for _ in $(seq 1 50); do [[ -s "$TMP/argv.txt" ]] && break; sleep 0.1; done
+[[ -s "$TMP/argv.txt" ]] && ! grep -qx -- '' "$TMP/argv.txt" && ! grep -q unbound "$TMP/ws-err.txt" \
+  && pass "headless: whitespace-only HOTLINE_CLAUDE_ARGS launches like unset under /bin/bash" \
+  || fail "headless: whitespace-only HOTLINE_CLAUDE_ARGS launches like unset under /bin/bash" "argv=$(cat "$TMP/argv.txt" 2>/dev/null) err=$(cat "$TMP/ws-err.txt" 2>/dev/null)"
+
 echo ""
 echo "headless-status: $PASS passed, $FAIL failed"
 if [[ $FAIL -gt 0 ]]; then printf '  - %s\n' "${FAILED[@]}"; exit 1; fi

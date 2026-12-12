@@ -940,7 +940,7 @@ check "…and never launches a second callee behind it" $? \
   "herdr calls: $(cat "$t/herdr.log" 2>/dev/null)"
 
 # --- HOTLINE_CLAUDE_ARGS may not carry a flag hotline itself sets ------------
-for bad in "--model=x" "--session-id abc" "-n foo" "--settings {}" "--resume abc" "--allowedTools=Read"; do
+for bad in "--model=x" "--session-id abc" "-n foo" "--settings {}" "--resume abc" "--allowedTools=Read" "-p" "--print" "--output-format json" "--output-format=stream-json" "--input-format stream-json"; do
   t=$(new_env)
   out=$(dial "$t" "HERDR_PANE_ID=w1:p1" HOTLINE_CLAUDE_ARGS="--strict-mcp-config $bad" \
           -- --target "$t/target" --mode quick --prompt x --transport herdr --detached)

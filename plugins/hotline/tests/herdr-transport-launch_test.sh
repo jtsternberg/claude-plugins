@@ -191,6 +191,18 @@ log=$(tr -d '\\' < "$t/herdr.log")
 check "HOTLINE_CLAUDE_ARGS reaches the herdr claude argv, beside hotline's own flags" $? \
   "herdr calls: $log"
 
+# An all-whitespace value launches like unset. /bin/bash is 3.2 on macOS, where
+# expanding an empty array under `set -u` dies "unbound variable".
+t=$(new_env)
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_PANE_ID="w1:p1" \
+      HOTLINE_CLAUDE_ARGS="  " HOTLINE_CODEX_ARGS="  " \
+      /bin/bash "$HERDR_ASYNC" --cwd "$t/target" --prompt "hi" 2>"$t/err.txt")
+log=$(tr -d '\\' < "$t/herdr.log")
+[[ "$log" == *"--session-id"* && "$log" != *"''"* && ! -s "$t/err.txt" ]]
+check "whitespace-only HOTLINE_CLAUDE_ARGS launches like unset under /bin/bash" $? \
+  "herdr calls: $log; err: $(cat "$t/err.txt")"
+
 # --- the busy-pane race ----------------------------------------------------
 t=$(new_env)
 out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \

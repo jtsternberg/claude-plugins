@@ -380,7 +380,7 @@ PANE_ENV=()
 
 if [[ "$HERDR_PLACEMENT" == "split" ]]; then
   SPLIT_DIRECTION="${HOTLINE_HERDR_SPLIT_DIRECTION:-right}"
-  herdr_cli pane split "${PANE_ENV[@]}" --pane "$SPLIT_FROM" \
+  herdr_cli pane split ${PANE_ENV[@]+"${PANE_ENV[@]}"} --pane "$SPLIT_FROM" \
       --direction "$SPLIT_DIRECTION" --cwd "$CWD" --no-focus \
     || fail_async "herdr pane split from $SPLIT_FROM failed: ${HERDR_CLI_ERR:-no diagnostic}"
   NEW_PANE=$(jq -r '.result.pane.pane_id // empty' <<<"$HERDR_CLI_OUT" 2>/dev/null)
@@ -398,7 +398,7 @@ else
       'first(.result.workspaces[]? | select(.label == $l) | .workspace_id) // empty' \
       <<<"$HERDR_CLI_OUT" 2>/dev/null)
     if [[ -z "$HOST_WORKSPACE" ]]; then
-      herdr_cli workspace create "${PANE_ENV[@]}" --label "$HOTLINE_HERDR_WORKSPACE" --cwd "$CWD" --no-focus \
+      herdr_cli workspace create ${PANE_ENV[@]+"${PANE_ENV[@]}"} --label "$HOTLINE_HERDR_WORKSPACE" --cwd "$CWD" --no-focus \
         || fail_async "herdr workspace create --label $HOTLINE_HERDR_WORKSPACE failed: ${HERDR_CLI_ERR:-no diagnostic}"
       HOST_WORKSPACE=$(jq -r '.result.workspace.workspace_id // empty' <<<"$HERDR_CLI_OUT" 2>/dev/null)
       HOST_TAB=$(jq -r '.result.tab.tab_id // empty' <<<"$HERDR_CLI_OUT" 2>/dev/null)
@@ -430,7 +430,7 @@ else
     herdr_cli tab rename "$HOST_TAB" "$TAB_LABEL" \
       || fail_async "herdr tab rename $HOST_TAB failed: ${HERDR_CLI_ERR:-no diagnostic}"
   else
-    herdr_cli tab create "${PANE_ENV[@]}" --workspace "$HOST_WORKSPACE" --cwd "$CWD" \
+    herdr_cli tab create ${PANE_ENV[@]+"${PANE_ENV[@]}"} --workspace "$HOST_WORKSPACE" --cwd "$CWD" \
       --label "$TAB_LABEL" --no-focus \
       || fail_async "herdr tab create in workspace $HOST_WORKSPACE failed: ${HERDR_CLI_ERR:-no diagnostic}"
     # The tab's ROOT PANE is the host: `agent start` addresses a pane, and a fresh
@@ -486,7 +486,7 @@ CLAUDE_ARGS=(--session-id "$SESSION_ID_PRESET")
 # flag hotline sets itself, so nothing here can shadow the pinned session id.
 if [[ -n "${HOTLINE_CLAUDE_ARGS:-}" ]]; then
   read -r -a _claude_extra <<<"$HOTLINE_CLAUDE_ARGS"
-  CLAUDE_ARGS+=("${_claude_extra[@]}")
+  CLAUDE_ARGS+=(${_claude_extra[@]+"${_claude_extra[@]}"})
 fi
 if [[ -n "$CALLEE_SETTINGS" ]]; then
   # `agent start` TYPES this argv into the pane's shell, and a canonical-mode tty
@@ -527,7 +527,7 @@ while IFS= read -r -d '' _codex_env; do
 done < <(callee_env_codex_config)
 if [[ -n "${HOTLINE_CODEX_ARGS:-}" ]]; then
   read -r -a _codex_extra <<<"$HOTLINE_CODEX_ARGS"
-  CODEX_ARGS+=("${_codex_extra[@]}")
+  CODEX_ARGS+=(${_codex_extra[@]+"${_codex_extra[@]}"})
 fi
 case "${HOTLINE_DANGEROUSLY_SKIP_PERMISSIONS:-}" in
   1|true|TRUE|yes|YES) CODEX_ARGS+=(--dangerously-bypass-approvals-and-sandbox) ;;
@@ -557,7 +557,7 @@ for _a in "${AGENT_ARGS[@]}"; do
   _prev="$_a"
 done
 if (( _line_len > LINE_LIMIT )); then
-  fail_async "refusing to start the $AGENT_KIND agent: its command line would be about ${_line_len} bytes once typed into the pane, over the 1024-byte canonical tty line limit (guard at ${LINE_LIMIT}); largest argument: ${_big_flag} (${_big_len} bytes). Shorten it (a shorter model name, fewer HOTLINE_CALLEE_ENV / HOTLINE_CODEX_ARGS entries)."
+  fail_async "refusing to start the $AGENT_KIND agent: its command line would be about ${_line_len} bytes once typed into the pane, over the 1024-byte canonical tty line limit (guard at ${LINE_LIMIT}); largest argument: ${_big_flag} (${_big_len} bytes). Shorten it (a shorter model name, fewer HOTLINE_CALLEE_ENV / HOTLINE_CLAUDE_ARGS / HOTLINE_CODEX_ARGS entries)."
 fi
 
 # herdr's own startup budget. It blocks until the agent is interactive-ready, so

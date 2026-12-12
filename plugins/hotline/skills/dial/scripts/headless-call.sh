@@ -80,7 +80,7 @@ CMD=(claude -p --allowedTools $ALLOWED_TOOLS --output-format stream-json --verbo
 [[ -n "${HOTLINE_CLAUDE_MODEL:-}" ]] && CMD+=(--model "$HOTLINE_CLAUDE_MODEL")
 if [[ -n "${HOTLINE_CLAUDE_ARGS:-}" ]]; then
   read -r -a _claude_extra <<<"$HOTLINE_CLAUDE_ARGS"
-  CMD+=("${_claude_extra[@]}")
+  CMD+=(${_claude_extra[@]+"${_claude_extra[@]}"})
 fi
 # Callee system-prompt override. The FILE form, never the raw
 # --append-system-prompt string: a multi-line prompt on argv is readable via

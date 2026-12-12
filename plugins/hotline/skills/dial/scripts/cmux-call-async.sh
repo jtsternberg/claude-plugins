@@ -377,7 +377,8 @@ chmod 700 "$LAUNCH_SCRIPT"
   # Extra claude argv, whitespace-split (no quoting); dial.sh refuses flags hotline sets.
   if [[ -n "${HOTLINE_CLAUDE_ARGS:-}" ]]; then
     read -r -a _claude_extra <<<"$HOTLINE_CLAUDE_ARGS"
-    printf ' %q' "${_claude_extra[@]}"
+    # An all-whitespace value splits to nothing; printf would still emit a lone ''.
+    ((${#_claude_extra[@]})) && printf ' %q' "${_claude_extra[@]}"
   fi
   # Callee system-prompt override, baked in the same way. The FILE form, never
   # the raw --append-system-prompt string: a multi-line prompt on argv is
@@ -425,7 +426,7 @@ if [[ "$AGENT_KIND" == "codex" ]]; then
   while IFS= read -r -d '' _codex_env; do CODEX_ARGS+=(-c "$_codex_env"); done < <(callee_env_codex_config)
   if [[ -n "${HOTLINE_CODEX_ARGS:-}" ]]; then
     read -r -a _codex_extra <<<"$HOTLINE_CODEX_ARGS"
-    CODEX_ARGS+=("${_codex_extra[@]}")
+    CODEX_ARGS+=(${_codex_extra[@]+"${_codex_extra[@]}"})
   fi
   [[ -n "$RESUME_ID" ]] && CODEX_ARGS+=(resume "$RESUME_ID")
   {

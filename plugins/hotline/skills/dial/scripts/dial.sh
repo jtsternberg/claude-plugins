@@ -642,7 +642,7 @@ if [[ "$AGENT_KIND" == claude ]]; then
   read -r -a _ca_words <<<"${HOTLINE_CLAUDE_ARGS:-}"
   for _ca in ${_ca_words[@]+"${_ca_words[@]}"}; do
     case "$_ca" in
-      --session-id|--session-id=*|-n|--name|--name=*|--model|--model=*|--settings|--settings=*|--resume|--resume=*|-r|-c|--continue|--fork-session|--allowedTools|--allowedTools=*|--allowed-tools|--allowed-tools=*|--append-system-prompt-file|--append-system-prompt-file=*|--dangerously-skip-permissions)
+      --session-id|--session-id=*|-n|--name|--name=*|--model|--model=*|--settings|--settings=*|--resume|--resume=*|-r|-c|--continue|--fork-session|--allowedTools|--allowedTools=*|--allowed-tools|--allowed-tools=*|--append-system-prompt-file|--append-system-prompt-file=*|--dangerously-skip-permissions|-p|--print|--print=*|--output-format|--output-format=*|--input-format|--input-format=*)
         emit_error args "HOTLINE_CLAUDE_ARGS carries '$_ca', a flag hotline sets itself" \
           "Remove it from HOTLINE_CLAUDE_ARGS and use hotline's own knob instead (HOTLINE_CLAUDE_MODEL, --label, --resume, --tools, HOTLINE_CALLEE_ENV, HOTLINE_DANGEROUSLY_SKIP_PERMISSIONS, HOTLINE_CLAUDE_APPEND_SYSTEM_PROMPT_FILE)." ;;
     esac

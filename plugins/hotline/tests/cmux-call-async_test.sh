@@ -1583,6 +1583,9 @@ else
   fail "--agent codex: launch line is codex (update check off, env + extra args), no claude flags, no preset" "launch=$launch"
 fi
 
+[[ -f "$call_dir/launch_script.txt" ]] && rm -f "$(cat "$call_dir/launch_script.txt")"
+rm -rf "$tmp" "$call_dir"
+
 # --- HOTLINE_CLAUDE_ARGS reaches the claude launch line ---
 tmp=$(mktemp -d "$TMP_ROOT"/hotline-claude-args-XXXXXX)
 call_dir=$(HOTLINE_CLAUDE_ARGS="--strict-mcp-config" run_detached_launch "$tmp")
@@ -1593,11 +1596,23 @@ if [[ "$last" == claude\ * && "$last" == *" --strict-mcp-config"* ]]; then
 else
   fail "HOTLINE_CLAUDE_ARGS lands on the cmux claude launch line" "launch=$launch"
 fi
+[[ -f "$call_dir/launch_script.txt" ]] && rm -f "$(cat "$call_dir/launch_script.txt")"
+rm -rf "$tmp" "$call_dir"
+
+# An all-whitespace value launches like unset: no stray '' positional.
+tmp=$(mktemp -d "$TMP_ROOT"/hotline-claude-args-ws-XXXXXX)
+call_dir=$(HOTLINE_CLAUDE_ARGS="  " run_detached_launch "$tmp")
+launch=$(cat "$(cat "$call_dir/launch_script.txt" 2>/dev/null)" 2>/dev/null || echo "")
+last=$(printf '%s\n' "$launch" | tail -1)
+if [[ "$last" == claude\ * && "$last" != *"''"* ]]; then
+  pass "whitespace-only HOTLINE_CLAUDE_ARGS adds no empty positional to the cmux launch line"
+else
+  fail "whitespace-only HOTLINE_CLAUDE_ARGS adds no empty positional to the cmux launch line" "launch=$launch"
+fi
+[[ -f "$call_dir/launch_script.txt" ]] && rm -f "$(cat "$call_dir/launch_script.txt")"
 rm -rf "$tmp" "$call_dir"
 
 # Account-pinned resume: inspect the actual launcher output, including spaces.
-[[ -f "$call_dir/launch_script.txt" ]] && rm -f "$(cat "$call_dir/launch_script.txt")"
-rm -rf "$tmp" "$call_dir"
 tmp=$(mktemp -d "$TMP_ROOT"/hotline-codex-resume-XXXXXX)
 mkdir -p "$tmp/work home/sessions" "$tmp/bin"
 printf '{}\n' > "$tmp/work home/sessions/rollout-x-$RESUME_TARGET.jsonl"

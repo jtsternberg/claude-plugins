@@ -268,7 +268,8 @@ chmod 700 "$LAUNCH_SCRIPT"
   [[ -n "${HOTLINE_CLAUDE_MODEL:-}" ]] && printf ' --model %q' "$HOTLINE_CLAUDE_MODEL"
   if [[ -n "${HOTLINE_CLAUDE_ARGS:-}" ]]; then
     read -r -a _claude_extra <<<"$HOTLINE_CLAUDE_ARGS"
-    printf ' %q' "${_claude_extra[@]}"
+    # An all-whitespace value splits to nothing; printf would still emit a lone ''.
+    ((${#_claude_extra[@]})) && printf ' %q' "${_claude_extra[@]}"
   fi
   # Callee system-prompt override, baked in the same way. The FILE form, never
   # the raw --append-system-prompt string: a multi-line prompt on argv is
