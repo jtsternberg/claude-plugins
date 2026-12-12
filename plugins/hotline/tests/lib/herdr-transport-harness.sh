@@ -632,6 +632,37 @@ STUBW
   chmod +x "$t/bin/herdr"
 }
 
+# A FAKE CLOCK for the confirmation poll. `sleep` becomes one tick: it counts itself
+# in <scratch>/ticks.count and, once `agent prompt` has been submitted, appends the
+# next row of <scratch>/ticks.script (a literal `-` is an idle tick; an exhausted
+# script idles forever) to <transcript>. No real waiting, and the transcript fills
+# on the poll's own cadence — a callee whose hooks and first turn take longer than
+# the budget, without a wall clock in the test. `@NONCE@` in a row is replaced.
+stub_tick_clock() {  # stub_tick_clock <scratch> <transcript> <nonce>
+  local t="$1"
+  mkdir -p "$t/binsrc"; make_herdr_stub "$t/binsrc"; mv "$t/binsrc/herdr" "$t/bin/herdr-real"
+  cat > "$t/bin/herdr" <<STUBW
+#!/usr/bin/env bash
+[[ "\$1 \${2:-}" == "agent prompt" ]] && : > "$t/submitted"
+exec bash "$t/bin/herdr-real" "\$@"
+STUBW
+  cat > "$t/bin/sleep" <<STUBS
+#!/usr/bin/env bash
+[[ -e "$t/submitted" ]] || exit 0
+n=\$(cat "$t/ticks.count" 2>/dev/null || echo 0); n=\$((n + 1)); echo "\$n" > "$t/ticks.count"
+row=\$(sed -n "\${n}p" "$t/ticks.script" 2>/dev/null)
+[[ -z "\$row" || "\$row" == "-" ]] && exit 0
+mkdir -p "\$(dirname "$2")"
+printf '%s\\n' "\${row//@NONCE@/$3}" >> "$2"
+STUBS
+  chmod +x "$t/bin/herdr" "$t/bin/sleep"
+}
+
+# Rows as Claude Code writes them: a SessionStart hook's attachment lands when that
+# hook FINISHES; the payload lands as a user turn only after every hook has.
+HOOK_ROW='{"type":"attachment","attachment":{"type":"hook_success","hookName":"SessionStart:startup","hookEvent":"SessionStart","exitCode":0}}'
+NONCE_ROW='{"type":"user","isSidechain":false,"message":{"content":"[CALL_ID: @NONCE@] the work order"}}'
+
 # A `claude -p` stub, for the cases whose dial is expected to land on headless.
 stub_headless_claude() {  # <scratch>
   cat > "$1/bin/claude" <<'EOF'

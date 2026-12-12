@@ -77,3 +77,48 @@ hotline_confirm_nonce_in_transcripts() {
   done
   return 1
 }
+
+# FIRST CONTACT'S CLOCK — progress-based, under a hard ceiling.
+#
+# A fresh callee runs its SessionStart hooks BEFORE it takes the first turn, and
+# each hook's `attachment` row (`"hookEvent":"SessionStart"`) is written when that
+# hook finishes. On a loaded host the hooks alone outlast a budget counted from
+# submit (live: nonce on transcript line 16 about 18s after submit, budget 12s), and
+# a landed order was reported as lost — which a caller answers by re-dialing.
+#
+# So the flat <tries> budget becomes an IDLE budget: <tries> consecutive polls with
+# no progress, where progress is the transcript appearing or another SessionStart
+# hook row landing. Every poll still looks for the nonce first. <ceiling> polls is
+# the hard stop however much progress keeps arriving, so a wedged callee still fails.
+# A callee that never writes anything costs exactly the old budget.
+#
+# One POSIX-sh program, run locally via `sh -c` and remotely via ssh, so the two
+# transports cannot drift. Args: nonce tries nap ceiling path...  (exit 0 = landed)
+HOTLINE_CONFIRM_ADAPTIVE_SH='
+n=$1; tries=$2; nap=$3; ceil=$4; shift 4
+i=0; idle=0; last="0:0"
+while [ "$i" -lt "$ceil" ]; do
+  ex=0; c=0
+  for p in "$@"; do
+    [ -s "$p" ] && grep -qF -- "$n" "$p" 2>/dev/null && exit 0
+    if [ -e "$p" ]; then
+      ex=1
+      k=$(grep -c "\"hookEvent\":\"SessionStart\"" "$p" 2>/dev/null)
+      c=$((c + ${k:-0}))
+    fi
+  done
+  if [ "$ex:$c" = "$last" ]; then idle=$((idle + 1)); else idle=0; last="$ex:$c"; fi
+  [ "$idle" -ge "$tries" ] && exit 1
+  i=$((i + 1))
+  sleep "$nap"
+done
+exit 1
+'
+
+# hotline_confirm_nonce_progressive <nonce> <idle-tries> <sleep> <ceiling-tries> <path>...
+hotline_confirm_nonce_progressive() {
+  local nonce="$1" tries="$2" nap="$3" ceil="$4"
+  shift 4
+  [[ -z "$nonce" || $# -eq 0 ]] && return 1
+  sh -c "$HOTLINE_CONFIRM_ADAPTIVE_SH" sh "$nonce" "$tries" "$nap" "$ceil" "$@"
+}

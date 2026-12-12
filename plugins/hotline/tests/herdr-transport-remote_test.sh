@@ -271,6 +271,24 @@ check "…submitted through a FIXED remote command that reads stdin" $? \
 check "…so the work order never appears in the LOCAL ssh process's argv (86ka)" $? \
   "ssh hops: $(cat "$t/ssh.log" 2>/dev/null)"
 
+# First contact's progress-based clock rides the same hop: a remote callee's slow
+# SessionStart hooks must not turn a landed order into a failed delivery either. The
+# poll runs ON the remote box, so the fake clock is the stub `sleep` it executes.
+t_keep=$t
+t=$(remote_delivery_env)
+RTRANS="$t/remote-home/.claude/projects/$(encode_cwd "$(cd "$t/target" && pwd -P)")/remote-sess-1.jsonl"
+stub_tick_clock "$t" "$RTRANS" rmt-nonce-3
+{ for _ in 1 2 3 4 5 6 7 8; do printf '%s\n' "$HOOK_ROW"; done; printf '%s\n' "$NONCE_ROW"; } > "$t/ticks.script"
+printf '[CALL_ID: rmt-nonce-3]\nwork\n' > "$t/payload.md"
+out=$(rcheck "$t" "HERDR_STUB_AGENT_ANY=1" "HERDR_STUB_OBSERVED_SID=remote-sess-1" \
+        "SSH_STUB_HOME=$t/remote-home" \
+        -- "$HERDR_PROMPT" --agent p3b-agent --payload-file "$t/payload.md" \
+           --call-id rmt-nonce-3 --cwd "$t/target" --session remote-sess-1 --first-contact)
+[[ "$(jq -r '.confirmed' <<<"$out" 2>/dev/null)" == "transcript" ]]
+check "a remote first contact whose hooks outlast the old budget is still CONFIRMED" $? \
+  "ticks=$(cat "$t/ticks.count" 2>/dev/null) out=$out stderr=$(cat "$t/err.txt")"
+t=$t_keep
+
 # --- The hop's own OPTIONS, pinned ------------------------------------------
 # Read off the argv log, because the parsed log above cannot see them. Each of
 # these is load-bearing and each fails silently when dropped: BatchMode is what

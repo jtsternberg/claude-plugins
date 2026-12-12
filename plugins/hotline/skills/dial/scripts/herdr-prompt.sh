@@ -150,6 +150,12 @@ CONFIRM_TRIES="${HOTLINE_PASTE_CONFIRM_TRIES:-10}"
 # First contact's budget is four times that (12s at the default cadence) because it
 # waits on a FILE BEING CREATED rather than appended — see the header.
 FIRST_CONFIRM_TRIES="${HOTLINE_HERDR_FIRST_CONFIRM_TRIES:-40}"
+# …but that budget is IDLE time, not time since submit: the callee's SessionStart
+# hooks run before it takes the first turn and can alone outlast 12s on a loaded
+# host. It restarts whenever the transcript appears or another hook row lands (see
+# transcript-confirm.sh); this is the hard ceiling in polls (300 × 0.3s = 90s) so a
+# wedged callee still fails.
+FIRST_CONFIRM_CEILING_TRIES="${HOTLINE_HERDR_FIRST_CONFIRM_CEILING_TRIES:-300}"
 # Wall clock between `agent start`'s readiness claim and the first submit. The
 # re-probe below cannot catch a claim that is merely PREMATURE — herdr says ready
 # and means it — so this is the only lever against that half.
@@ -309,7 +315,13 @@ fi
 # question is N chances for the tailnet check to stall and an answer that arrives
 # later than the window it is timing.
 confirm_nonce() {  # confirm_nonce <nonce> <tries> <sleep> <path>...
-  if hotline_remote_active; then
+  if $FIRST_CONTACT; then
+    if hotline_remote_active; then
+      hotline_remote_confirm_nonce_progressive "$1" "$2" "$3" "$FIRST_CONFIRM_CEILING_TRIES" "${@:4}"
+    else
+      hotline_confirm_nonce_progressive "$1" "$2" "$3" "$FIRST_CONFIRM_CEILING_TRIES" "${@:4}"
+    fi
+  elif hotline_remote_active; then
     hotline_remote_confirm_nonce "$@"
   else
     hotline_confirm_nonce_in_transcripts "$@"
