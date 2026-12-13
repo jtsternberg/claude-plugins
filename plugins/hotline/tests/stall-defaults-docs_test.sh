@@ -33,8 +33,12 @@ SETTLE=$(grep -oE 'HOTLINE_HERDR_STALL_SETTLE:-[0-9]+' "$SCRIPT" | head -1 | gre
   || fail "wait-for-response.sh declares a numeric HOTLINE_STALL_SECONDS default"
 [[ -n "$SETTLE" ]] && pass "wait-for-response.sh declares a numeric HOTLINE_HERDR_STALL_SETTLE default ($SETTLE)" \
   || fail "wait-for-response.sh declares a numeric HOTLINE_HERDR_STALL_SETTLE default"
+BG=$(grep -oE 'HOTLINE_BACKGROUND_STALL_SECONDS:-[0-9]+' "$SCRIPT" | head -1 | grep -oE '[0-9]+$')
+[[ -n "$BG" ]] && pass "wait-for-response.sh declares a numeric HOTLINE_BACKGROUND_STALL_SECONDS default ($BG)" \
+  || fail "wait-for-response.sh declares a numeric HOTLINE_BACKGROUND_STALL_SECONDS default"
 STALL="${STALL:-MISSING}"
 SETTLE="${SETTLE:-MISSING}"
+BG="${BG:-MISSING}"
 
 expect "script header states the same stall default (${STALL})" "$SCRIPT" \
   "HOTLINE_STALL_SECONDS — .*\(default ${STALL},"
@@ -50,6 +54,17 @@ expect "README states the same stall default (${STALL})" "$README" \
   "\`HOTLINE_STALL_SECONDS\` \(default ${STALL}\)"
 expect "error-recovery.md states the same stall default (${STALL})" "$RECOVERY" \
   "\`HOTLINE_STALL_SECONDS\` \(default ${STALL}\)"
+
+expect "script header states the same background stall default (${BG})" "$SCRIPT" \
+  "HOTLINE_BACKGROUND_STALL_SECONDS — .*\(default ${BG},"
+expect "dial/SKILL.md exit-6 entry states the same background stall default (${BG})" "$SKILL" \
+  "\`HOTLINE_BACKGROUND_STALL_SECONDS\` \(default ${BG}\)"
+expect "dial/SKILL.md knob list states the same background stall default (${BG})" "$SKILL" \
+  "\(default ${BG}; \`0\` turns this off\)"
+expect "README states the same background stall default (${BG})" "$README" \
+  "\`HOTLINE_BACKGROUND_STALL_SECONDS\`, default ${BG}"
+expect "error-recovery.md states the same background stall default (${BG})" "$RECOVERY" \
+  "\`HOTLINE_BACKGROUND_STALL_SECONDS\` \(default ${BG}\)"
 
 echo "${PASS} passed, ${FAIL} failed"
 [[ $FAIL -eq 0 ]]

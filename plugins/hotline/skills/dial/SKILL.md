@@ -669,8 +669,10 @@ Exit codes that are not failures:
   settled it `idle`/`done`, no STATUS for your nonce, and either its last turn ended
   on an API error (`API Error: Connection lost mid-response` and the like, seen on
   two settled reads) or its transcript — and, locally, its subagents' transcripts —
-  sat unchanged for `HOTLINE_STALL_SECONDS` (default 600). It will not
-  answer on its own. **Resume with a follow-up dial to the same target** — hotline
+  sat unchanged for `HOTLINE_STALL_SECONDS` (default 600). While the transcript
+  shows a background Bash/Monitor/Agent task the callee started and that has not
+  finished, that window becomes `HOTLINE_BACKGROUND_STALL_SECONDS` (default 14400)
+  and `error.txt` names the task. It will not answer on its own. **Resume with a follow-up dial to the same target** — hotline
   re-targets the same agent and the session continues with its context; tell it the
   last turn ended early and to finish. If it was only idle waiting on its own
   background work, re-run the wait on the same `CALL_DIR` instead. `error.txt` names
@@ -991,6 +993,11 @@ above still does that:
   `subagents/*.jsonl` counts as activity on a local call; a `--remote` call reads
   only the main transcript and does not see them. The API-error check that also
   exits 6 is always on.
+- **`HOTLINE_BACKGROUND_STALL_SECONDS=<seconds>`** — the quiet window used instead
+  while the callee (Claude only) has its own background Bash/Monitor/async-Agent
+  task open: launched after your prompt, no terminal `<task-notification>`, no
+  `TaskStop` (default 14400; `0` turns this off). The wait's `--timeout` still
+  bounds the call, so raise it to let this run.
 - **`HOTLINE_HERDR_STALL_SETTLE=<seconds>`** — pause between the two settled reads
   that must both find the turn ended on an API error before the wait exits 6
   (default 5). Claude Code can auto-continue seconds after an error row.

@@ -102,7 +102,9 @@
 #   6 — STALLED (herdr only): the callee's turn ENDED without a terminal STATUS for
 #       this nonce — herdr settled it `idle`/`done` and either the transcript's last
 #       assistant row after our prompt is an API-error row (`isApiErrorMessage`), or
-#       the transcript has not grown for HOTLINE_STALL_SECONDS while settled. Nothing
+#       the transcript has not grown for HOTLINE_STALL_SECONDS while settled — or, when
+#       the callee has a background task of its own still open, for the longer
+#       HOTLINE_BACKGROUND_STALL_SECONDS. Nothing
 #       is coming without a nudge, so error.txt names the condition and the resume
 #       move: a follow-up dial into the same target re-targets the same agent and
 #       continues its session. Left live and marked RESUMABLE like 5.
@@ -202,10 +204,21 @@
 #     transcript and no terminal STATUS before the wait exits 6. 0 disables this
 #     quiet-window check; the API-error-row check is always on. A callee that ended
 #     its turn to wait on its own background work looks the same from outside,
-#     which is why 6 is resumable rather than a verdict. Growth in the session's
+#     which is why 6 is resumable rather than a verdict — but a background task the
+#     transcript shows open (see HOTLINE_BACKGROUND_STALL_SECONDS) holds the window
+#     open. Growth in the session's
 #     subagent transcripts (<session>/subagents/*.jsonl) counts as activity, so a
 #     callee waiting on its own Agent subagents is not quiet; a REMOTE call reads
 #     only the main-transcript mirror and does not see them. (claude-plugins-vw0f)
+#   HOTLINE_BACKGROUND_STALL_SECONDS — herdr, Claude callees (default 14400, same
+#     tick accounting): the quiet window that replaces HOTLINE_STALL_SECONDS while
+#     the transcript shows a background Bash / Monitor / async Agent the callee
+#     launched after our prompt with no terminal <task-notification> and no TaskStop.
+#     Past it the wait exits 6 anyway, and error.txt names the task: a task reaped
+#     without a notice must not hide a real stall forever. 0 turns the carve-out off.
+#     The wait's own --timeout still applies, so a wait meant to outlast the default
+#     1800s needs a larger one. Codex rollouts carry no such signal; codex callees
+#     keep the plain window.
 #   HOTLINE_HERDR_STALL_SETTLE — herdr only: seconds between the two settled reads
 #     that must both find the turn ended on an API error before the wait exits 6
 #     (default 5). Claude Code sometimes auto-continues after an error row, writing
@@ -254,6 +267,7 @@ POLL_SLEEP="${HOTLINE_POLL_SLEEP:-$POLL_INTERVAL}"
 PREEMPT_GRACE="${HOTLINE_PREEMPT_GRACE:-180}"
 STALL_SECONDS="${HOTLINE_STALL_SECONDS:-600}"
 STALL_SETTLE="${HOTLINE_HERDR_STALL_SETTLE:-5}"
+BG_STALL_SECONDS="${HOTLINE_BACKGROUND_STALL_SECONDS:-14400}"
 # The least the settle is charged to the budget, in whole ticks: `date +%s` reads a
 # sub-second sleep as 0s, and an uncharged settle lets a flapping callee stretch
 # the wait far past --timeout.
@@ -733,6 +747,42 @@ if $HERDR_MODE; then
         end' "$1" 2>/dev/null | grep -qx true
   }
 
+  # The oldest background task the callee launched after OUR prompt that has not
+  # finished: a launch (Bash run_in_background → toolUseResult.backgroundTaskId,
+  # Monitor → taskId + timeoutMs, async Agent → isAsync + agentId) with no later
+  # <task-notification> carrying its <task-id> and a terminal <status>, and no later
+  # TaskStop. A Monitor's per-event notices carry no <status>, so they leave it open.
+  # Scoped to rows after this call's prompt: a task from an earlier turn that was
+  # reaped without a notice would otherwise hold every later call open. Prints the
+  # id; prints nothing when none is open.
+  open_background_task() {  # <transcript>
+    jq -Rrn --arg n "$CALL_ID" '
+      def txt: if type == "string" then . elif type == "array" then (map(.text? // "") | join("")) else "" end;
+      [inputs | fromjson? | select(type == "object" and .isSidechain != true
+                                   and (.type == "user" or .type == "assistant"))] as $r
+      | ([range(0; $r | length) | select($r[.].type == "user" and (($r[.] | tostring) | contains($n)))] | first) as $p
+      | if $p == null then empty else
+          [range($p + 1; $r | length) as $i | $r[$i] as $row
+           | ((($row.toolUseResult // null) | if type == "object"
+                 then (.backgroundTaskId // (if .timeoutMs != null then .taskId else null end)
+                       // (if .isAsync == true then .agentId else null end))
+                 else null end) // empty) as $id
+           | {i: $i, id: $id}] as $launches
+          | [range($p + 1; $r | length) as $i | $r[$i] as $row
+             | (if $row.type == "user" then
+                  ($row.message.content | txt | [scan("<task-notification>[\\s\\S]*?</task-notification>")][]
+                   | select(test("<status>(completed|failed|killed|stopped)</status>"))
+                   | capture("<task-id>(?<id>[^<]+)</task-id>").id)
+                else
+                  (($row.message.content // []) | if type == "array" then .[] else empty end
+                   | select(.type == "tool_use" and .name == "TaskStop") | .input.task_id // empty)
+                end) as $id
+             | {i: $i, id: $id}] as $closers
+          | [$launches[] | . as $l | select(([$closers[] | select(.id == $l.id and .i > $l.i)] | length) == 0)]
+          | first | .id // empty
+        end' "$1" 2>/dev/null || true
+  }
+
   # The bytes the callee has written: its transcript plus, locally, its subagents'
   # transcripts beside it. A callee that ended its turn to wait on its own Agent
   # subagents sits `idle` with a flat main transcript while they work; only their
@@ -806,6 +856,8 @@ if $HERDR_MODE; then
   LAST_SIZE=-1
   QUIET_SINCE=0
   API_CHECKED_SIZE=-1
+  BG_CHECKED_SIZE=-1
+  BG_OPEN_ID=""
   # Grace-window state, as in cmux mode: -1 = no preempting prompt seen yet.
   H_PREEMPT_SEEN_AT=-1
   H_PREEMPT_TEXT=""
@@ -1037,7 +1089,22 @@ if $HERDR_MODE; then
         fi
       fi
       if [[ "$STALL_SECONDS" -gt 0 && $((H_ELAPSED - QUIET_SINCE)) -ge "$STALL_SECONDS" ]]; then
-        report_stalled "herdr has reported it '$GATE_STATE' with an unchanged transcript for $((H_ELAPSED - QUIET_SINCE))s (HOTLINE_STALL_SECONDS=$STALL_SECONDS)."
+        # A callee waiting on its own background task looks exactly like a dead turn
+        # from here, so an open task extends the quiet window to its own, longer
+        # budget. A codex rollout is normalized to messages only and carries no such
+        # task, so codex keeps the plain window. Cached per transcript size: the
+        # quiet window is by definition a run of polls over an unchanged file.
+        if [[ "$BG_STALL_SECONDS" -gt 0 && "$AGENT_KIND" != "codex" && "$T_SIZE" != "$BG_CHECKED_SIZE" ]]; then
+          BG_CHECKED_SIZE="$T_SIZE"
+          BG_OPEN_ID=$(open_background_task "$LIVE_TRANSCRIPT")
+        fi
+        if [[ "$BG_STALL_SECONDS" -gt 0 && "$AGENT_KIND" != "codex" && -n "$BG_OPEN_ID" ]]; then
+          if [[ $((H_ELAPSED - QUIET_SINCE)) -ge "$BG_STALL_SECONDS" ]]; then
+            report_stalled "herdr has reported it '$GATE_STATE' with an unchanged transcript for $((H_ELAPSED - QUIET_SINCE))s while it waited on background task $BG_OPEN_ID (HOTLINE_BACKGROUND_STALL_SECONDS=$BG_STALL_SECONDS)."
+          fi
+        else
+          report_stalled "herdr has reported it '$GATE_STATE' with an unchanged transcript for $((H_ELAPSED - QUIET_SINCE))s (HOTLINE_STALL_SECONDS=$STALL_SECONDS)."
+        fi
       fi
     else
       QUIET_SINCE=$H_ELAPSED
