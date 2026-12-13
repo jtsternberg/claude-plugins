@@ -72,6 +72,20 @@ class SendTests(unittest.TestCase):
             send.resolve('missing')
         self.assertEqual(send.resolve('1')[:2], ('claude', 'one'))
 
+    def test_unknown_target_says_not_on_this_machine_and_exits_1_fast(self):
+        import subprocess, sys
+        env = {**os.environ, 'HOME': str(self.home), 'CLAUDE_CONFIG_DIR': str(self.home / '.claude')}
+        for ref in ('missing-name', '11111111-2222-3333-4444-555555555555', 'thread_nope'):
+            with self.subTest(ref=ref):
+                start = time.monotonic()
+                proc = subprocess.run([sys.executable, str(SCRIPT), ref, 'hi', '--sender-id', 'me'], capture_output=True, text=True, env=env, timeout=10)
+                self.assertLess(time.monotonic() - start, 5)
+                self.assertEqual(proc.returncode, 1)
+                out = json.loads(proc.stdout)
+                self.assertEqual(out['status'], 'error')
+                for needle in ('not on this machine', 'only reaches sessions on the same machine', 'STATUS:', 'NEEDS_OVERSEER', 'prompt in your pane'):
+                    self.assertIn(needle, out['evidence'])
+
     def test_extra_config_dirs_var(self):
         (self.home / '.claude/sessions').mkdir(parents=True)
         self.registry(42, 'alt-worker', 'alt-sid', '/tmp/alt', config='.claude-alt')

@@ -44,6 +44,14 @@ def t3_rows():
     except (sqlite3.Error, ValueError, TypeError) as exc:
         raise Refusal(f'T3 ownership lookup unavailable: {exc}') from exc
 
+def not_here(what):
+    # Reached only after every local store missed. A callee dialed with --remote lands
+    # here when it tries to send to a session on its caller's machine.
+    return (f'{what}; candidates: []. The session is not on this machine: hotline send only reaches sessions on the same machine. '
+            'If you are a callee on another host (e.g. dialed with --remote), reach your caller through your terminal '
+            '`STATUS:` line (e.g. `STATUS: NEEDS_OVERSEER <ask> call_id=…`) and any reporting channel your work order names; '
+            'answers come back as a prompt in your pane.')
+
 def unique(matches, description):
     if len(matches) > 1:
         raise Refusal(f'ambiguous {description}: {matches}')
@@ -74,7 +82,7 @@ def resolve(ref):
     if match:
         return ('t3', match, None)
     if ref.startswith('thread_'):
-        raise Refusal(f'no T3 thread matches {ref}; candidates: []')
+        raise Refusal(not_here(f'no T3 thread matches {ref}'))
     match = unique([t for t, native in rows if native == ref], 'T3 native ID')
     if match:
         return ('t3', match, None)
@@ -98,13 +106,13 @@ def resolve(ref):
         proc = subprocess.run(['bash', '-c', cmd, 'send', str(SCRIPTS), ref], capture_output=True, text=True, env={k:v for k,v in os.environ.items() if k not in ('HOTLINE_CODEX_HOME','HOTLINE_HERDR_REMOTE')})
         lines = proc.stdout.splitlines()
         if proc.returncode:
-            raise Refusal((lines[1] if len(lines) > 1 and lines[1] else f'no target matches {ref}; candidates: []'))
+            raise Refusal((lines[1] if len(lines) > 1 and lines[1] else not_here(f'no target matches {ref}')))
         home = Path(lines[0])
         rollouts = list((home / 'sessions').rglob(f'rollout-*-{ref}.jsonl'))
         rollout = unique([str(p) for p in rollouts], 'Codex rollouts')
         if rollout:
             return ('codex', ref, (home, Path(rollout)))
-    raise Refusal(f'no target matches {ref}; candidates: []')
+    raise Refusal(not_here(f'no target matches {ref}'))
 
 def transcript(session, config):
     proc = subprocess.run(['bash', '-c', 'source "$1/transcript-confirm.sh"; hotline_transcript_candidates "$2" "$3"', 'send', str(SCRIPTS), session['cwd'], session['sessionId']], capture_output=True, text=True, check=True, env={**os.environ, 'HOTLINE_CLAUDE_CONFIG_DIR': str(config)})
