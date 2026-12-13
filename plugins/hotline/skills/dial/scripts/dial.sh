@@ -1320,6 +1320,7 @@ mismatch_close_cmd() {
 # rather than bumping the old one's exchange count.
 # ---------------------------------------------------------------------------
 FIRST_CONTACT=true
+SIDE_FOLLOWUP_PANE=""
 REMOTE_SESSION_ID=""
 SURFACE_REF=""
 # The surface (and nonce) this session was living in BEFORE this dial. Kept
@@ -1358,9 +1359,107 @@ if $NO_FORK && [[ -n "$RESUME_ARG" ]] && ! $FRESH && [[ "$TRANSPORT" == "cmux" &
     add_fallback "live-session-adopted($RESUME_ARG in surface $ADOPTED_SURFACE; ${CACHED_SID:+displaced cached $CACHED_SID, }the cache had lost it)"
   fi
 fi
+# --expected-session AND THE ONE-CALLEE SLOT. The cache holds a single callee per
+# caller+workspace, so a boss that dialed phase A and then phase B into the same
+# workspace has B in the slot while A's agent is still live. When the expected
+# session is not the slot's, it is looked up among THIS caller's recorded call dirs
+# for THIS workspace: first-contact dirs record caller_session / cwd / session_id /
+# transport / remote_target / agent_kind / herdr_agent / herdr_pane, which is every
+# fact the cached path compares. The match is synthesized into a cache-shaped entry
+# and handed to the ordinary flow below, so liveness, pane/session and (Codex)
+# rollout-ownership checks are the cached path's own. SIDE_FOLLOWUP then keeps every
+# later step from WRITING the slot: a plain follow-up into the workspace must still
+# reach the callee the slot names. Call dirs are swept after HOTLINE_CALL_SWEEP_DAYS,
+# which bounds how long a side session can be found.
+SIDE_FOLLOWUP=false
+SIDE_CACHED=""
+SIDE_ERR=""
+side_session_lookup() {
+  local d sid cs cwd kind tr rm agent key seen=0 other_caller=0 other_ws=0
+  local -a keys=() dirs=() kinds=() trs=() rms=()
+  if [[ "$TRANSPORT" != herdr ]]; then
+    SIDE_ERR="Session $EXPECTED_SESSION is not the cached callee, and reaching an uncached callee by its recorded session is supported on herdr only (this dial uses ${TRANSPORT}); the cache slot holds one callee per workspace"
+    return 1
+  fi
+  for d in "${HOTLINE_CALL_HOME:-/tmp}"/hotline-call-*; do
+    [[ -s "$d/session_id.txt" && -s "$d/caller_session.txt" ]] || continue
+    sid=$(tr -d '[:space:]' < "$d/session_id.txt")
+    [[ "$sid" == "$EXPECTED_SESSION" ]] || continue
+    seen=1
+    cs=$(tr -d '[:space:]' < "$d/caller_session.txt")
+    [[ "$cs" == "$MY_SESSION_ID" ]] || { other_caller=1; continue; }
+    cwd=$(tr -d '\n' < "$d/cwd.txt" 2>/dev/null)
+    if [[ "$cwd" != "$TARGET_PATH" && "$(realpath "$cwd" 2>/dev/null || echo "$cwd")" != "$(realpath "$TARGET_PATH" 2>/dev/null || echo "$TARGET_PATH")" ]]; then
+      other_ws=1; continue
+    fi
+    agent=$(tr -d '[:space:]' < "$d/herdr_agent.txt" 2>/dev/null)
+    kind=claude; [[ -s "$d/agent_kind.txt" ]] && kind=$(tr -d '[:space:]' < "$d/agent_kind.txt")
+    tr=$(tr -d '[:space:]' < "$d/transport.txt" 2>/dev/null)
+    rm=$(tr -d '[:space:]' < "$d/remote_target.txt" 2>/dev/null)
+    key="$tr|$rm|$kind|$agent"
+    local i found=-1
+    for i in "${!keys[@]}"; do [[ "${keys[$i]}" == "$key" ]] && found=$i; done
+    if (( found >= 0 )); then
+      [[ "$d" -nt "${dirs[$found]}" ]] && dirs[found]="$d"
+    else
+      keys+=("$key"); dirs+=("$d"); kinds+=("$kind"); trs+=("$tr"); rms+=("$rm")
+    fi
+  done
+  if (( ${#keys[@]} == 0 )); then
+    if (( other_caller )); then
+      SIDE_ERR="Session $EXPECTED_SESSION is not the cached callee and is recorded only for a different caller session, not this one (${MY_SESSION_ID:-unknown})"
+    elif (( other_ws )); then
+      SIDE_ERR="Session $EXPECTED_SESSION is not the cached callee and its recorded call is for a different workspace than $TARGET_PATH"
+    elif (( seen )); then
+      SIDE_ERR="Session $EXPECTED_SESSION is not the cached callee and no first-contact call record of it survives"
+    else
+      SIDE_ERR="Session $EXPECTED_SESSION is not the cached callee and no call record of it survives (call dirs are swept after ${HOTLINE_CALL_SWEEP_DAYS:-3} days; a call older than that cannot be found)"
+    fi
+    return 1
+  fi
+  if (( ${#keys[@]} > 1 )); then
+    SIDE_ERR="Session $EXPECTED_SESSION is ambiguous: ${#keys[@]} distinct callees ($(printf '%s ' "${keys[@]}")) are recorded for it"
+    return 1
+  fi
+  d="${dirs[0]}"; kind="${kinds[0]}"; tr="${trs[0]}"; rm="${rms[0]}"
+  agent=$(tr -d '[:space:]' < "$d/herdr_agent.txt" 2>/dev/null)
+  if [[ "$kind" != "$AGENT_KIND" ]]; then
+    SIDE_ERR="Recorded callee for session $EXPECTED_SESSION has agent kind ${kind}, this dial names ${AGENT_KIND}"; return 1
+  elif [[ "$rm" != "$REMOTE_TARGET" ]]; then
+    SIDE_ERR="Recorded callee for session $EXPECTED_SESSION is on host ${rm:-local}, this dial addresses ${REMOTE_TARGET:-local}"; return 1
+  elif [[ "$tr" != "$TRANSPORT" ]]; then
+    SIDE_ERR="Recorded callee for session $EXPECTED_SESSION used transport ${tr:-unknown}, this dial uses ${TRANSPORT}"; return 1
+  elif [[ -z "$agent" ]]; then
+    SIDE_ERR="Recorded callee for session $EXPECTED_SESSION has no herdr agent handle to re-address"; return 1
+  elif [[ ! -s "$d/herdr_pane.txt" ]]; then
+    # The pane is the identity check herdr-reuse-agent.sh --expect-pane makes; without
+    # it the agent name alone would vouch for the callee.
+    SIDE_ERR="Recorded callee for session $EXPECTED_SESSION has no recorded herdr pane to verify the agent against"; return 1
+  fi
+  SIDE_CACHED=$(jq -nc --arg s "$EXPECTED_SESSION" --arg h "$agent" --arg d "$d" --arg tr "$tr" --arg rm "$rm" --arg k "$kind" \
+    --arg ci "$(tr -d '[:space:]' < "$d/call_id.txt" 2>/dev/null)" \
+    --arg ch "$(tr -d '\n' < "$d/codex_home.txt" 2>/dev/null)" \
+    --arg ccd "$(tr -d '\n' < "$d/claude_config_dir.txt" 2>/dev/null)" \
+    --arg pane "$(tr -d '[:space:]' < "$d/herdr_pane.txt" 2>/dev/null)" \
+    '{session_id:$s, surface_ref:$h, last_call_dir:$d, transport:$tr, agent_kind:$k, side_pane:$pane}
+     + (if $rm == "" then {} else {remote:$rm} end) + (if $ci == "" then {} else {last_call_id:$ci} end)
+     + (if $ch == "" then {} else {codex_home:$ch} end) + (if $ccd == "" then {} else {claude_config_dir:$ccd} end)')
+}
+slot_get() {
+  if $SIDE_FOLLOWUP; then printf '%s\n' "$SIDE_CACHED"
+  else bash "$DIAL_SCRIPTS/session-cache.sh" get "$TARGET_PATH" --caller-session "$MY_SESSION_ID" 2>/dev/null; fi
+}
+if [[ -n "$EXPECTED_SESSION" ]]; then
+  SLOT_SID=$(bash "$DIAL_SCRIPTS/session-cache.sh" get "$TARGET_PATH" --caller-session "$MY_SESSION_ID" 2>/dev/null \
+               | jq -r '.session_id // empty' 2>/dev/null)
+  if [[ "$SLOT_SID" != "$EXPECTED_SESSION" ]]; then
+    side_session_lookup || identity_refusal "$SIDE_ERR"
+    SIDE_FOLLOWUP=true
+    SIDE_FOLLOWUP_PANE=$(jq -r '.side_pane // empty' <<<"$SIDE_CACHED")
+  fi
+fi
 if [[ -z "$RESUME_ARG" || "$AGENT_KIND" == "codex" ]] || $NO_FORK; then
-  if CACHED=$(bash "$DIAL_SCRIPTS/session-cache.sh" get "$TARGET_PATH" \
-                --caller-session "$MY_SESSION_ID" 2>/dev/null) && [[ -n "$CACHED" ]] \
+  if CACHED=$(slot_get) && [[ -n "$CACHED" ]] \
      && [[ -z "$RESUME_ARG" || "$(jq -r '.session_id // empty' <<<"$CACHED")" == "$RESUME_ARG" ]]; then
     # The PREV_* group is what this dial SUPERSEDES, so it is read whether or not
     # --fresh goes on to decline the entry: step 7 closes the old surface either
@@ -1945,7 +2044,8 @@ if ! $FIRST_CONTACT && [[ "$TRANSPORT" == "herdr" ]]; then
     # The file, never --prompt: same reason as the cmux path (claude-plugins-86ka).
     REUSE=$(bash "$DIAL_SCRIPTS/herdr-reuse-agent.sh" \
       --agent "$SURFACE_REF" --session "$REMOTE_SESSION_ID" --agent-kind "$AGENT_KIND" \
-      --previous-call-dir "$PREV_CALL_DIR" --prompt-file "$SEND_PROMPT_FILE" --cwd "$TARGET_PATH" ${EXPECTED_SESSION:+--expected-session "$EXPECTED_SESSION"} 2>/dev/null)
+      --previous-call-dir "$PREV_CALL_DIR" --prompt-file "$SEND_PROMPT_FILE" --cwd "$TARGET_PATH" ${EXPECTED_SESSION:+--expected-session "$EXPECTED_SESSION"} \
+      ${SIDE_FOLLOWUP_PANE:+--expect-pane "$SIDE_FOLLOWUP_PANE"} 2>/dev/null)
 
     if [[ "$(jq -r '.account_error // false' <<<"$REUSE" 2>/dev/null)" == true ]]; then
       [[ -z "$EXPECTED_SESSION" ]] || identity_refusal "$(reason_full "$REUSE")"
@@ -1983,7 +2083,10 @@ if ! $FIRST_CONTACT && [[ "$TRANSPORT" == "herdr" ]]; then
       # the NEXT follow-up marks superseded.
       REUSE_ACCOUNT_ARGS=()
       [[ ! -s "$CALL_DIR/codex_home.txt" ]] || REUSE_ACCOUNT_ARGS=(--codex-home "$(cat "$CALL_DIR/codex_home.txt")")
-      bash "$DIAL_SCRIPTS/session-cache.sh" update "$TARGET_PATH" \
+      # A side follow-up delivered into a callee the slot does NOT name: writing the
+      # slot here would repoint it at this agent, and a plain follow-up into the
+      # workspace would stop reaching the callee it names.
+      $SIDE_FOLLOWUP || bash "$DIAL_SCRIPTS/session-cache.sh" update "$TARGET_PATH" \
         --caller-session "$MY_SESSION_ID" --surface "$SURFACE_REF" \
         ${REUSE_ACCOUNT_ARGS[@]+"${REUSE_ACCOUNT_ARGS[@]}"} \
         ${CALL_ID_OUT:+--call-id "$CALL_ID_OUT"} --call-dir "$CALL_DIR" >/dev/null 2>&1
@@ -1991,7 +2094,7 @@ if ! $FIRST_CONTACT && [[ "$TRANSPORT" == "herdr" ]]; then
       [[ -n "$CALLEE_ENV_PATH" ]] && CALLEE_ENV_PATH="not-redelivered"
       emit_connected true
     fi
-    [[ -z "$EXPECTED_SESSION" ]] || identity_refusal "Cached agent refused reuse: $(reason_full "$REUSE")"
+    [[ -z "$EXPECTED_SESSION" ]] || identity_refusal "$($SIDE_FOLLOWUP && echo "Recorded agent for session $EXPECTED_SESSION" || echo "Cached agent") refused reuse: $(reason_full "$REUSE")"
     # {"fallback":"fresh"} — refused BEFORE anything was submitted (the agent is
     # gone, or blocked on input), so a fresh callee is safe. It just will not
     # remember anything.
@@ -2092,7 +2195,7 @@ if [[ "$MODE_TAG" == "conference_call" && "$TRANSPORT" == "cmux" ]]; then
         CONF_CACHE+=(--clear-surface)
       fi
       [[ -n "$CALL_ID_OUT" ]] && CONF_CACHE+=(--call-id "$CALL_ID_OUT")
-      bash "$DIAL_SCRIPTS/session-cache.sh" update "$TARGET_PATH" \
+      $SIDE_FOLLOWUP || bash "$DIAL_SCRIPTS/session-cache.sh" update "$TARGET_PATH" \
         "${CONF_CACHE[@]}" >/dev/null 2>&1
     fi
     emit_connected false
@@ -2311,7 +2414,7 @@ if ! $FIRST_CONTACT; then
     CACHE_ARGS+=(--session "$REMOTE_SESSION_ID")
     add_fallback "callee-session-changed(${PREV_SESSION_ID:-none}→$REMOTE_SESSION_ID; the cache now points at the new session)"
   fi
-  bash "$DIAL_SCRIPTS/session-cache.sh" update "$TARGET_PATH" \
+  $SIDE_FOLLOWUP || bash "$DIAL_SCRIPTS/session-cache.sh" update "$TARGET_PATH" \
     "${CACHE_ARGS[@]}" >/dev/null 2>&1
 fi
 

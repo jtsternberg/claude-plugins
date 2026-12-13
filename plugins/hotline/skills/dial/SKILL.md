@@ -145,7 +145,14 @@ entry returns JSON `status: error` and exit 9 before delivery, without launching
 replacement. For Codex this guard currently supports local herdr only and requires
 intact call metadata and live process ownership of the recorded rollout and home.
 For Claude it checks the cache entry's ID; it cannot prove the pane has not since
-changed sessions. Do not combine the flag with `--fresh`, `--resume`, or
+changed sessions. The cache holds one callee per caller and workspace, so when
+`<id>` is not the cached one (a later dial into the same workspace took the slot)
+hotline finds it in this caller's recorded call dirs for that workspace and, if
+exactly one herdr agent matches on caller, agent kind, transport and host and is
+still live in its recorded pane and session, delivers the follow-up to it. The
+cache slot is not changed, so a plain follow-up still reaches the callee it names.
+Call dirs are swept after 3 days, after which that session is refused; cmux callees
+are not looked up this way. Do not combine the flag with `--fresh`, `--resume`, or
 `--refresh-identity`. Identity refresh launches a separate Claude call, so the
 combination is refused during argument validation; omit `--refresh-identity` for
 guarded reuse. Automation must treat an unrecognized flag or any nonzero exit as

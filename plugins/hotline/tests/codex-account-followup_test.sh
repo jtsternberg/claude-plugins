@@ -35,6 +35,28 @@ out=$(dial "$t" "${FENV[@]}" HOTLINE_CODEX_HOME="$selected" -- \
 [[ "$rc" == 0 && "$(jq -r .status <<<"$out")" == connected ]]
 check 'expected thread permits verified live cached agent' $? "rc=$rc out=$out"
 
+# The slot now names a DIFFERENT callee in the same workspace (a later phase). The
+# expected thread is still found in its recorded launch dir and passes the same
+# pinned-rollout ownership checks; the slot is left exactly as it was.
+cache_file="$t/home/.agents-hotline/sessions/caller-dial-1.json"
+cp "$cache_file" "$t/cache.orig"
+jq '(.connections[]) |= (.session_id = "22222222-2222-4222-8222-222222222222" | .surface_ref = "hotline-other-bbbbbb")' \
+  "$cache_file" > "$cache_file.tmp"; mv "$cache_file.tmp" "$cache_file"
+slot_before=$(cat "$cache_file"); prompts=$(grep -c 'agent prompt' "$t/herdr.log")
+out=$(dial "$t" "${FENV[@]}" HOTLINE_CODEX_HOME="$selected" -- \
+  --target "$t/target" --mode work_order --prompt 'side follow-up' --agent codex --expected-session "$THREAD"); rc=$?
+[[ "$rc" == 0 && "$(jq -r .status <<<"$out")" == connected && "$(jq -r .surface_ref <<<"$out")" == "$agent" \
+   && $(grep -c 'agent prompt' "$t/herdr.log") == $((prompts + 1)) && $(grep -c 'agent start' "$t/herdr.log") == 1 \
+   && "$(cat "$cache_file")" == "$slot_before" ]]
+check 'expected thread outside the cache slot reaches its recorded agent, slot untouched' $? "rc=$rc out=$out"
+prompts=$(grep -c 'agent prompt' "$t/herdr.log")
+out=$(dial "$t" "${FENV[@]}" HOTLINE_CODEX_HOME="$selected" LSOF_STUB_PID=6161 -- \
+  --target "$t/target" --mode work_order --prompt 'must not arrive' --agent codex --expected-session "$THREAD"); rc=$?
+[[ "$rc" == 9 && "$(jq -r .stage <<<"$out")" == identity && $(grep -c 'agent prompt' "$t/herdr.log") == "$prompts" \
+   && "$(cat "$cache_file")" == "$slot_before" ]]
+check 'side follow-up keeps rollout-ownership checks: foreign process refuses before input' $? "rc=$rc out=$out"
+cp "$t/cache.orig" "$cache_file"
+
 # The first landed contract wrote call metadata without a cache marker. Upgrade
 # that existing call on continuation, without requiring a second disposable callee.
 cache_file="$t/home/.agents-hotline/sessions/caller-dial-1.json"

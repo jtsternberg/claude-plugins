@@ -23,7 +23,7 @@
 #   herdr-reuse-agent.sh --agent <name> --session <callee-session-id>
 #                        (--prompt <text> | --prompt-file <path>)
 #                        [--cwd <callee-cwd>] [--agent-kind claude|codex]
-#                        [--previous-call-dir <path>]
+#                        [--previous-call-dir <path>] [--expect-pane <pane-id>]
 # Selected-account Codex continuation requires the previous call metadata and a
 # matching live pane/thread. Dead or unverifiable selected agents refuse reuse;
 # legacy unpinned Codex calls retain their existing resume fallback.
@@ -110,6 +110,7 @@ CWD=""
 AGENT_KIND=claude
 PREVIOUS_CALL_DIR=""
 EXPECTED_SESSION=""
+EXPECT_PANE=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -121,6 +122,7 @@ while [[ $# -gt 0 ]]; do
     --agent-kind)  AGENT_KIND="$2";  shift 2 ;;
     --previous-call-dir) PREVIOUS_CALL_DIR="$2"; shift 2 ;;
     --expected-session) EXPECTED_SESSION="$2"; shift 2 ;;
+    --expect-pane) EXPECT_PANE="$2"; shift 2 ;;
     *)             shift ;;
   esac
 done
@@ -183,6 +185,22 @@ if [[ "$AGENT_STATUS" == "blocked" ]]; then
   jq -nc --arg a "$AGENT" --arg reason "herdr agent $AGENT is 'blocked' — it is waiting on input (a permission gate or a question), and a follow-up submitted now would answer that instead of starting a turn. \`${HERDR_HOP}herdr agent attach $AGENT\` shows what it is asking" \
     '{blocked: true, agent: $a, reason: $reason}'
   exit 0
+fi
+
+# --expect-pane: a callee addressed by its RECORDED session rather than through the
+# cache slot (dial.sh's side follow-up) has only its call dir vouching for it, so the
+# live agent must still sit in the recorded pane and report the recorded session.
+# Refused before any input, as a fresh-launch fallback dial.sh turns into an identity
+# refusal.
+if [[ -n "$EXPECT_PANE" ]]; then
+  LIVE_PANE=$(jq -r '.result.agent.pane_id // empty' <<<"$HERDR_CLI_OUT" 2>/dev/null)
+  if [[ "$LIVE_PANE" != "$EXPECT_PANE" ]]; then
+    fallback_fresh "herdr agent '$AGENT' now lives in pane '${LIVE_PANE:-unknown}', not the recorded pane '$EXPECT_PANE' — the name no longer identifies that callee"
+  fi
+  LIVE_SID=$(jq -r '.result.agent.agent_session.value // empty' <<<"$HERDR_CLI_OUT" 2>/dev/null)
+  if [[ -n "$LIVE_SID" && -n "$SESSION_ID" && "$LIVE_SID" != "$SESSION_ID" ]]; then
+    fallback_fresh "herdr agent '$AGENT' reports live session '$LIVE_SID', not the recorded session '$SESSION_ID' — it no longer holds that conversation"
+  fi
 fi
 
 # A name alone can outlive a changed pane occupant. Match the pinned launch's
