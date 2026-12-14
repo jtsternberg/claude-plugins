@@ -90,12 +90,12 @@ for d in "${SKILLS[@]}"; do
 
 	miss=""
 	for key in name description when_to_use argument-hint allowed-tools; do
-		frontmatter "$skill" | grep -q "^${key}:" || miss="$miss $key"
+		grep -q "^${key}:" <<<"$(frontmatter "$skill")" || miss="$miss $key"
 	done
 	[ -z "$miss" ] && ok "$name: frontmatter has every required key" \
 		|| bad "$name: frontmatter missing:$miss"
 
-	if frontmatter "$skill" | grep -q "^name: ${name}\$"; then
+	if grep -q "^name: ${name}\$" <<<"$(frontmatter "$skill")"; then
 		ok "$name: frontmatter name matches the directory (invocation path depends on it)"
 	else
 		bad "$name: frontmatter name does not match its directory" \
@@ -105,7 +105,7 @@ for d in "${SKILLS[@]}"; do
 	desc="$(frontmatter "$skill" | sed -n 's/^description: *//p')"
 	missing_terms=""
 	for term in $(routing_terms "$name"); do
-		printf '%s' "$desc" | grep -qi -- "$term" || missing_terms="$missing_terms $term"
+		grep -qi -- "$term" <<<"$desc" || missing_terms="$missing_terms $term"
 	done
 	[ -z "$missing_terms" ] && ok "$name: description carries its Codex routing terms" \
 		|| bad "$name: description missing Codex routing terms:$missing_terms" \
@@ -170,8 +170,8 @@ for f in "${DOCS[@]}"; do
 		for ln in $lines; do
 			prev=$((ln - 1))
 			line="$(sed -n "${prev}p" "$f")"
-			printf '%s' "$line" | grep -qi 'codex' || codex_ok=0
-			printf '%s' "$line" | grep -q "$token" && codex_ok=0
+			grep -qi 'codex' <<<"$line" || codex_ok=0
+			grep -q "$token" <<<"$line" && codex_ok=0
 		done
 		[ "$codex_ok" -eq 1 ] \
 			&& ok "$base: every $var assignment has an adjacent Codex note that omits the token" \
@@ -192,7 +192,7 @@ if [ -z "$bang_bodies" ]; then
 	bad "the hub skill has no ! block — it should inject live preflight context"
 else
 	ok "hub ! block present"
-	if printf '%s' "$bang_exec" | grep -qE '&&|\|\||[^|]\|[^|]|;'; then
+	if grep -qE '&&|\|\||[^|]\|[^|]|;' <<<"$bang_exec"; then
 		bad "a ! block has a compound shell operator on an executable line (&&, ||, |, ;)" \
 			"$(printf '%s' "$bang_exec" | grep -nE '&&|\|\||[^|]\|[^|]|;' | head -3)"
 	else
@@ -234,7 +234,7 @@ echo "== allowed-tools sync =="
 allowed_of() { sed -n '/^allowed-tools:/,/^---$/p' "$1"; }
 
 hub_allowed="$(allowed_of "$HUB")"
-if printf '%s' "$hub_allowed" | grep -q 'bash \*/scripts/agentmail-preflight.sh'; then
+if grep -q 'bash \*/scripts/agentmail-preflight.sh' <<<"$hub_allowed"; then
 	ok "hub allowed-tools covers the preflight script invoked from the ! block"
 else
 	bad "hub allowed-tools does not cover scripts/agentmail-preflight.sh" \
@@ -242,7 +242,7 @@ else
 fi
 
 for cmd in "agentmail inboxes list" "agentmail inboxes:messages list" "agentmail inboxes:messages get"; do
-	if printf '%s' "$hub_allowed" | grep -qF "$cmd"; then
+	if grep -qF "$cmd" <<<"$hub_allowed"; then
 		ok "hub allowed-tools grants: $cmd"
 	else
 		bad "hub allowed-tools missing read command: $cmd"
@@ -271,7 +271,7 @@ for d in "${SKILLS[@]}"; do
 	for s in $(grep -ohE '(scripts)/agentmail-[a-z-]+\.sh' "$d/SKILL.md" 2>/dev/null | sort -u); do
 		bn="$(basename "$s")"
 		granted=0
-		printf '%s' "$a" | grep -qF "$bn" && granted=1
+		grep -qF "$bn" <<<"$a" && granted=1
 		case "$must_prompt" in
 			*" $bn "*)
 				[ "$granted" -eq 0 ] \
@@ -298,7 +298,7 @@ for d in "${SKILLS[@]}"; do
 		[ -n "$cmd" ] || continue
 		verb="${cmd##* }"
 		granted=0
-		printf '%s' "$a" | grep -qF "$cmd" && granted=1
+		grep -qF "$cmd" <<<"$a" && granted=1
 		case "$verb" in
 			list|get|search|get-raw|get-attachment)
 				[ "$granted" -eq 1 ] \
