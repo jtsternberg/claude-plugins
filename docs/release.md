@@ -50,11 +50,16 @@ catalog already serves the plugin from its Claude manifest by fallback.
 2. Run the plugin's focused tests and validators.
 3. If a skill changed, run `validate-dual-harness-skill` against it and perform
    representative Claude Code and Codex probes when behavior changed.
-4. Run the repository gate and read its summary, including skips:
+4. When the change-set touches something a suite executes — scripts, tests,
+   path tokens, `$ARGUMENTS`, hooks, or a manifest or catalog beyond the version
+   bump — run the repository gate and read its summary, including skips:
 
    ```bash
    bash tests/run-all.sh
    ```
+
+   A prose-only skill change stops at the focused checks in step 2; CI runs the
+   full suite on the PR.
 
 5. Before merging, seed an isolated Codex profile from the current `main`
    release. This creates the old-version cache that the upgrade check must
