@@ -1,10 +1,12 @@
 ---
 name: occams-razor
-description: "Use when someone says 'Occam's razor', 'horses not zebras', or 'you're overthinking / overbuilding this' — or when an explanation, diagnosis, or design rests on more assumptions than the evidence requires. Forces a challenge of the current line of thought in favor of the option with the fewest unverified assumptions."
+description: "Use when someone says 'Occam's razor', 'horses not zebras', or 'you're overthinking / overbuilding this' — or when an explanation, diagnosis, plan, or piece of work rests on more assumptions than the evidence requires. Forces a challenge of the current line of thought in favor of the option with the fewest unverified assumptions."
 when_to_use: |
-  Also when a bug is being blamed on something exotic before the ordinary causes are ruled
-  out, a solution is growing safeguards or abstractions no current need calls for, or a plan
-  keeps expanding beyond what a normal team would build for the same goal.
+  Also when a problem is being blamed on something exotic before the ordinary causes are ruled
+  out, a solution, process, or draft is growing safeguards, layers, or extras no current need
+  calls for, or a plan keeps expanding beyond what a competent practitioner would normally do
+  for the same goal. Applies to any domain: engineering, operations, support, writing,
+  planning.
 ---
 
 # Occam's Razor
@@ -16,8 +18,10 @@ when_to_use: |
 
 ## The Principle
 
-When several explanations fit the evidence, the one that needs the fewest unverified
-assumptions is the one to believe first and test first. When several solutions meet the goal,
+When several explanations fit the evidence (for an outage, a customer's complaint, a dip in
+a metric, a reader's confusion), the one that needs the fewest unverified assumptions is the
+one to believe first and test first. When several solutions meet the goal (a fix, a process, a
+plan, a piece of writing),
 the one that needs the fewest unverified assumptions about future needs, threats, or conditions
 is the one to build first.
 
@@ -34,13 +38,15 @@ problem. Take that seriously enough to rebuild from the plain version upward.
 
 - The user says "Occam's razor", "horses not zebras", "you're overthinking this", or "this is
   overbuilt"
-- A bug is being attributed to a rare or exotic cause (a race condition, a compiler bug, a
-  platform quirk) before the ordinary causes have been checked
-- A design is adding layers, abstractions, configuration, or safeguards for needs nobody has
+- A problem is being attributed to a rare or exotic cause before the ordinary causes have
+  been checked: a platform bug instead of a typo, a customer "doing something unusual"
+  instead of a confusing setting, a reader "not paying attention" instead of an unclear
+  sentence
+- The work is gaining layers, steps, sections, approvals, or safeguards for needs nobody has
   shown yet
 - A plan is treating the situation as unusually risky or unusually special without saying why
-- The approach being built is heavier than what a competent team would normally ship for the
-  same goal
+- What's being produced is heavier than what a competent practitioner would normally deliver
+  for the same goal: the runbook, the reply, the document, the system
 - Explicitly invoked via "Occam's razor"
 
 ## The Challenge Protocol
@@ -69,10 +75,10 @@ that "go without saying" are where unexamined complexity usually hides. The coun
 Describe the most ordinary version:
 
 - For an explanation: what is the most common, boring cause of this symptom? What would you
-  check first if you had never seen this system before?
-- For a solution: what would a competent team normally build for this goal, under normal
-  conditions? What is the standard practice, and does anything shown so far make this situation
-  different from the standard case?
+  check first if you had never seen this situation before?
+- For a solution: what would a competent practitioner in this field normally do for this goal,
+  under normal conditions? What is the standard practice, and does anything shown so far make
+  this situation different from the standard case?
 
 Then inventory the plain alternative's assumptions the same way. It is entirely possible the
 plain version needs assumptions too; the comparison is the point.
@@ -80,7 +86,7 @@ plain version needs assumptions too; the comparison is the point.
 ### Step 4: Make Each Extra Assumption Earn Its Place
 
 For every element of your current line that goes beyond the plain alternative — each extra
-cause, layer, abstraction, safeguard, or special case — name the specific evidence or the
+cause, layer, step, section, safeguard, or special case — name the specific evidence or the
 specific, current risk that requires it.
 
 - **Evidence or risk named, and verified** — it stays.
@@ -113,11 +119,11 @@ Choose one, out loud:
 
 ## Key Heuristics
 
-- **Count assumptions, not lines of code.** The razor measures unverified bets. A short answer
-  that skips evidence loses to a longer one that explains it.
+- **Count assumptions, not words, steps, or lines.** The razor measures unverified bets. A
+  short answer that skips evidence loses to a longer one that explains it.
 - **Ordinary first.** Common causes are common. Exotic ones exist, but they earn attention by
   surviving the ordinary checks.
-- **"What would a normal team do here?"** If your answer is heavier, the difference needs a
+- **"What would a competent practitioner normally do here?"** If your answer is heavier, the difference needs a
   reason specific to this situation.
 - **Proof that it works comes before proof that it can't fail.** Build what demonstrates the
   goal is met; harden against risks once they are shown to apply.
@@ -129,12 +135,12 @@ Choose one, out loud:
 
 | What it sounds like | What's really happening |
 |---|---|
-| "This must be a race condition / caching bug / platform issue" | An exotic cause chosen before the ordinary ones were ruled out |
-| "We should make this configurable in case…" | Building for a need nobody has shown |
-| "To be safe, let's also add…" | A safeguard with no named risk behind it |
-| "This setup is special, so standard practice doesn't apply" | Claiming an exception without saying what makes it one |
-| "A cleaner architecture would be to introduce…" | A new layer whose cost is certain and whose benefit is assumed |
-| "The simple fix can't be it, it's too easy" | Rejecting the plain version before testing it |
+| "This must be a platform bug / an unusual edge case / something the customer did" | An exotic cause chosen before the ordinary ones were ruled out |
+| "We should cover the case where…" | Building, writing, or planning for a need nobody has shown |
+| "To be safe, let's also add…" | A safeguard, step, or approval with no named risk behind it |
+| "This situation is special, so the usual approach doesn't apply" | Claiming an exception without saying what makes it one |
+| "It would be more complete to also include…" | An addition whose cost is certain and whose benefit is assumed |
+| "The simple answer can't be it, it's too easy" | Rejecting the plain version before testing it |
 
 ## Related Thinking Tools
 

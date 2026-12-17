@@ -2,7 +2,7 @@
 name: sunk-cost-fallacy
 description: "Use when someone says 'sunk cost', 'you've been at this too long', or 'you said it was almost done last time' — or when a line of work keeps getting extended because of what it already cost. Forces a challenge of the current path, priced only on what lies ahead."
 when_to_use: |
-  Also when the same fix is on its Nth attempt, workarounds are stacking on an early choice, a
+  Also when the same fix or attempt is on its Nth try, workarounds are stacking on an early choice, a
   "nearly done" estimate has been wrong before, or a change is resisted because undoing the
   existing work would be expensive.
 ---
@@ -20,7 +20,7 @@ to take another one.
 
 The fallacy is hard to see from inside because it rarely announces itself as "we've invested
 too much to stop." It shows up as optimism ("one more pass and it's done"), as prudence
-("rewriting that would take days"), or as momentum (the next step is obvious, so take it). Each
+("redoing that would take days"), or as momentum (the next step is obvious, so take it). Each
 of those can be true. Each can also be the spent effort talking. This skill exists to tell
 them apart.
 
@@ -32,8 +32,8 @@ for the wrong reasons. Take that seriously enough to rebuild the case from nothi
 
 - The user says "sunk cost", "you're digging", "you've been at this too long", or "you said
   that last time"
-- The same fix, run, or approach is on another attempt after earlier attempts were each
-  expected to be the last
+- The same fix, draft, attempt, or approach is on another round after earlier rounds were
+  each expected to be the last
 - Workarounds are stacking on top of an early decision that was never revisited
 - A proposed cut, pivot, or simplification is being resisted because of the work it would undo
 - An estimate of "almost done" or "close" is being given again
@@ -54,7 +54,7 @@ best.
 
 Go through that list and strike every reason that points at the past rather than the future:
 
-- What has already been built, written, configured, or learned *only in the sense of effort*
+- What has already been built, written, arranged, or worked through, counted *only as effort*
 - The cost of undoing, rewriting, or throwing away existing work
 - How long this has already taken
 - How close it *feels*
@@ -94,7 +94,7 @@ Compare the paths using only costs and benefits that are still ahead:
 - **Continuing:** the remaining work, estimated against your actual forecast record from Step 3,
   not your current optimism, and the risk that the next attempt fails like the previous ones.
 - **Changing course:** the cost of the new path, *minus* everything from the old path that
-  carries over: findings, reproductions, tests, understanding of the problem. Learning is the
+  carries over: findings, evidence, reusable pieces, understanding of the problem. Learning is the
   one part of sunk effort that is not sunk. Count it on the side of whichever path uses it.
 
 Also price what each path *defers* rather than *destroys*. Work that is cut can often be set
@@ -127,9 +127,9 @@ Choose one, out loud:
 
 | What it sounds like | What's really happening |
 |---|---|
-| "We're so close, one more run should do it" | A forecast from the same judgment that missed before |
+| "We're so close, one more round should do it" | A forecast from the same judgment that missed before |
 | "Changing this now would waste everything we built" | The effort is gone either way; only what's ahead counts |
-| "Rewriting the tests would take two days" | Comparing a redo against nothing, not against the remaining cost of this path |
+| "Redoing that part would take two days" | Comparing a redo against nothing, not against the remaining cost of this path |
 | "Let me just try one more workaround" | Stacking on a choice that hasn't been re-examined since it was made |
 | "We've come too far to switch approaches" | Distance travelled standing in for distance remaining |
 | "I'll keep going and see" | Continuing with no tripwire, so nothing will ever end the path |
