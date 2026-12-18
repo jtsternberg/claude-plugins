@@ -1,7 +1,7 @@
 {
   "name": "thinking-tools",
-  "description": "Metacognitive reasoning frameworks for careful decision-making. Includes Chesterton's Fence (investigate before removing), Pink Elephant (rewriting counterproductive negative instructions), Interview Mode (stop guessing after two rejected drafts and extract the user's own words), No Meat Proxy (rewrite a draft so the reader can relay it in their own words instead of forwarding it verbatim), Don't Lead the Witness (ask the way the real situation would, with no hint of the expected answer, so the response is genuine), Sunk Cost Fallacy (challenge a path being continued for what it already cost, priced only on what lies ahead), Occam's Razor (challenge an explanation or design that rests on more assumptions than the evidence requires), and room for more thinking tools like pre-mortems, steelmanning, and first principles.",
-  "version": "1.7.1",
+  "description": "Metacognitive reasoning frameworks for careful decision-making. Includes Chesterton's Fence (investigate before removing), Pink Elephant (rewriting counterproductive negative instructions), Interview Mode (stop guessing after two rejected drafts and extract the user's own words), No Meat Proxy (rewrite a draft so the reader can relay it in their own words instead of forwarding it verbatim), Don't Lead the Witness (ask the way the real situation would, with no hint of the expected answer, so the response is genuine), Sunk Cost Fallacy (challenge a path being continued for what it already cost, priced only on what lies ahead), Occam's Razor (challenge an explanation or design that rests on more assumptions than the evidence requires), First Principles (verify a constraint before letting it override a direct request), and room for more thinking tools like pre-mortems and steelmanning.",
+  "version": "1.8.0",
   "author": {
     "name": "JT Sternberg",
     "url": "https://github.com/jtsternberg"

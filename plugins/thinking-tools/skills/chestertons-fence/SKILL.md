@@ -95,3 +95,7 @@ Only after completing steps 1-3, choose one of:
 | "Nobody uses this anymore" | Verify with data, not assumption |
 | "The tests pass without it" | Tests may not cover the scenario it protects |
 | "I'll clean this up while I'm in here" | Scope creep into territory not yet understood |
+
+## Related Thinking Tools
+
+- **first-principles**: the mirror image. Chesterton's Fence keeps you from removing a rule you don't understand; First Principles keeps you from obeying a rule you haven't verified exists or applies here.
