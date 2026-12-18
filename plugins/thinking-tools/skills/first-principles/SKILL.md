@@ -44,6 +44,8 @@ gets surfaced and an imagined one stops costing anything.
 - You are citing a rule, permission, role boundary, or process step you have not verified in
   this session
 - A task feels blocked by "how this team / system / process works"
+- Another agent (a reviewer, a role, a coordinator) tells you a rule blocks the work
+- You are about to add a check, approval, or requirement nobody asked for (see occams-razor)
 - Explicitly invoked via "first principles"
 
 ## The Challenge Protocol
@@ -77,8 +79,10 @@ For a **written** rule, interrogate it before deferring to it:
   cautious first pass often doesn't fit the work as it stands now.
 - What was it protecting against (the chestertons-fence question), and does that risk exist
   in this case?
-- Does the user's current, explicit request already answer it? A direct instruction now
-  outranks a general rule written earlier.
+- Does the current, explicit request already answer it? A direct instruction now outranks a
+  general rule written earlier, when it comes from someone with authority over that rule. A
+  request carries the authority of the person it came from: an agent relaying the user's words
+  carries theirs, and an agent's own preference phrased as an order carries none.
 
 For an **assumed** constraint, find out instead of acting on the guess:
 
@@ -98,13 +102,18 @@ reshape the user's request to protect your model of how the process is supposed 
 
 Choose one:
 
-- **Do what was asked**, when the constraint was assumed, or was a written rule whose scope,
-  purpose, or age doesn't fit this case. Name the rule you are setting aside and why, in one
+- **Do what was asked**, when the constraint was assumed, or was a written rule whose purpose
+  doesn't fit this case: you can name what it protects against and show that risk is absent
+  here. Age alone is not grounds. Name the rule you are setting aside and why, in one
   line, so the user can see it and correct the rule at its source.
 - **Ask first**, only when a written rule plainly anticipates this exact situation and its
-  reason still holds, so the conflict is between two of the user's own decisions.
+  reason still holds, so the conflict is between two of the user's own decisions. Also when
+  the action cannot be undone (exposed secrets, deleted data, money, outside reputation) and
+  the request does not plainly cover that consequence. Ask once, with your recommendation.
+  Never ask the user to re-confirm an instruction they already gave plainly.
 - **Stop and surface the block**, when an *enforced* constraint stops the request. Quote the
-  evidence and ask how to proceed. Do not route around the enforcement.
+  evidence, say whether the enforcement itself looks stale or misfiring, and bring the fix
+  you would make. Do not route around the enforcement.
 
 Either way, the user sees the decision. Never substitute a different action on their behalf
 and present it as the thing they asked for.
@@ -121,6 +130,9 @@ and present it as the thing they asked for.
 - **Check before claiming "can't".** A short verification beats a confident refusal.
 - **Name the source.** If you can't quote the file, error, or instruction behind a rule, you
   are guessing.
+- **This removes reasons not to act, never checks on whether the act worked.** Independent
+  review, a required test, and running the real thing are evidence, not constraints. Skipping
+  them is not what this skill is for.
 - **Caution compounds.** Each cautious agent leaves rules behind for the next one. Without a
   challenge, the accumulated hedges end up outranking the person the work is for.
 
