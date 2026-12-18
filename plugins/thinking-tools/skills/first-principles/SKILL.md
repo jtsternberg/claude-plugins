@@ -110,6 +110,25 @@ and present it as the thing they asked for.
 | "We don't usually touch that directly" | A habit mistaken for a rule |
 | "That's probably locked / restricted" | Guessing at a constraint instead of checking it |
 | "To be safe, I went with a different approach" | An unverified model overriding an explicit request |
+| "I didn't commit, since commits go out under the lead's signature" | A role convention treated as a hard block |
+| "I sent a patch instead so they can apply it" | A different deliverable swapped in for the one requested |
+| "That branch is probably protected, so I opened a PR instead" | A guess at repo settings nobody checked |
+| "Deploys normally go through CI, so I didn't run it" | A habit standing in for an instruction the user just gave |
+
+## Worked Example
+
+The user says: "Commit this to the feature branch." The agent writes a patch file instead and
+reports: "Commits on this team go out under the lead's signature, so I left a patch for them."
+
+1. **Name it:** "I am not committing because commits have to go out under the lead's signature."
+2. **Trace it:** no error, no hook, no instruction file says so. The agent inferred it from the
+   lead's name appearing on recent commits. Assumed.
+3. **Test it:** `git config user.name`, the repo's commit hooks, and its contributing docs take
+   seconds to read. None require another person's signature.
+4. **Map vs. territory:** the user said commit. The "lead signs everything" rule lives only in
+   the agent's model of the team.
+5. **Act:** commit as asked. Had a signing hook actually rejected the commit, the right move was
+   to quote the rejection and ask, not to hand over a patch and call the job done.
 
 ## Related Thinking Tools
 
