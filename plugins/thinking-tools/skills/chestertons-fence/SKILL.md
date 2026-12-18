@@ -98,4 +98,4 @@ Only after completing steps 1-3, choose one of:
 
 ## Related Thinking Tools
 
-- **first-principles**: the mirror image. Chesterton's Fence keeps you from removing a rule you don't understand; First Principles keeps you from obeying a rule you haven't verified exists.
+- **first-principles**: the mirror image. Chesterton's Fence keeps you from removing a rule you don't understand; First Principles keeps you from obeying a rule you haven't verified exists or applies here.
