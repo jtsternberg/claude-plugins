@@ -890,6 +890,7 @@ line=$(grep 'agent start' "$t/herdr.log" 2>/dev/null | tail -1)
 settings=""; prev=""
 eval "argv=($line)"
 for a in ${argv[@]+"${argv[@]}"}; do [[ "$prev" == "--settings" ]] && settings="$a"; prev="$a"; done
+[[ "$settings" == "{"* ]] || settings=$(cat "$settings" 2>/dev/null)
 jq -e '.env == {AGENTIC_DEV_ROLE:"builder", AGENTIC_DEV_RUN:"42"}' <<<"$settings" >/dev/null 2>&1
 check "HOTLINE_CALLEE_ENV crosses the ssh hop intact as the remote \`agent start\`'s --settings" $? \
   "out=$out settings=$settings herdr calls: $(cat "$t/herdr.log" 2>/dev/null)"
@@ -904,6 +905,7 @@ line=$(grep 'agent start' "$t/herdr.log" 2>/dev/null | tail -1)
 settings=""; prev=""
 eval "argv=($line)"
 for a in ${argv[@]+"${argv[@]}"}; do [[ "$prev" == "--settings" ]] && settings="$a"; prev="$a"; done
+[[ "$settings" == "{"* ]] || settings=$(cat "$settings" 2>/dev/null)
 jq -e '.env == {FWD_HELPER:"!/home/u/bin/gh-app-token git-credential", FWD_EMPTY:""}' \
   <<<"$settings" >/dev/null 2>&1
 check "forwarded values with a space, a '!' and an empty string cross the ssh hop intact" $? \
@@ -919,5 +921,45 @@ eval "argv=($line)"
 [[ " ${argv[*]} " == *" --strict-mcp-config "* && " ${argv[*]} " == *" --model opus "* ]]
 check "HOTLINE_CLAUDE_ARGS reaches a --remote claude launch beside --model" $? \
   "out=$out herdr calls: $line"
+
+# --- The remote boot line stays under the tty's 1024-byte line limit -----------
+# `agent start` TYPES `claude <argv>` into the remote pane's shell; a canonical-mode
+# tty cuts a line at 1024 bytes and the boss never boots. Inline --settings JSON was
+# 951 of the ~1236 bytes in a real dial. The JSON must therefore reach the remote box
+# as a FILE, written over the same ssh target with the JSON on STDIN (never argv, so
+# it never shows in the remote `ps`), and only the path rides the typed line.
+t=$(remote_env)
+BIG_ENV=""
+for n in 1 2 3 4 5 6 7 8 9 10 11; do BIG_ENV+="HOTLINE_PROBE_VAR_$n=value-padding-padding-padding-padding-padding-padding-padding-$n "; done
+out=$(rcheck "$t" HERDR_PANE_ID="w1:p1" HOTLINE_CALLEE_ENV="$BIG_ENV" \
+      -- "$HERDR_ASYNC" --cwd "$t/target" --prompt "hi")
+line=$(grep 'agent start' "$t/herdr.log" 2>/dev/null | tail -1)
+eval "argv=($line)"
+settings=""; prev=""; typed="claude"
+for a in ${argv[@]+"${argv[@]}"}; do
+  [[ "$prev" == "--settings" ]] && settings="$a"; prev="$a"
+done
+# Everything after `agent start … --` is what gets typed; measure it as %q-quoted.
+seen=0
+for a in ${argv[@]+"${argv[@]}"}; do
+  if [[ $seen -eq 1 ]]; then typed+=" $(printf '%q' "$a")"; fi
+  [[ "$a" == "--" ]] && seen=1
+done
+typed_len=${#typed}
+[[ $seen -eq 1 && $typed_len -lt 1024 && $typed_len -gt 0 ]]
+check "a remote dial's typed boot line is under 1024 bytes (measured $typed_len)" $? \
+  "typed_len=$typed_len out=$out herdr calls: $line"
+[[ -n "$settings" && "$settings" != "{"* && "$settings" == /* ]]
+check "…and --settings names a file path on the remote box, not inline JSON" $? \
+  "settings=${settings:0:120}"
+jq -e '.env.HOTLINE_PROBE_VAR_11 == "value-padding-padding-padding-padding-padding-padding-padding-11"
+       and (.env | length) == 11' "$settings" >/dev/null 2>&1
+check "…the file holds the settings JSON the ssh hop received on stdin" $? \
+  "settings=$settings contents=$(cat "$settings" 2>/dev/null | head -c 200)"
+[[ "$(stat -f %Lp "$settings" 2>/dev/null || stat -c %a "$settings" 2>/dev/null)" == "600" ]]
+check "…created mode 0600" $? "settings=$settings"
+! grep -q 'HOTLINE_PROBE_VAR' "$t/ssh.log" 2>/dev/null
+check "…and the JSON never rides an ssh command line (stdin only)" $? \
+  "ssh.log: $(head -c 400 "$t/ssh.log" 2>/dev/null)"
 
 herdr_suite_finish

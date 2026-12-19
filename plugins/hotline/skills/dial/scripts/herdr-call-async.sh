@@ -492,10 +492,19 @@ if [[ -n "$CALLEE_SETTINGS" ]]; then
   # `agent start` TYPES this argv into the pane's shell, and a canonical-mode tty
   # drops a line past 1024 bytes (MAX_CANON) — a dozen env vars of inline JSON
   # got there. `claude --settings` takes a file path as well as a JSON string.
-  # A remote callee keeps the inline JSON: the file would have to exist on that
-  # box, and the guard below refuses an over-long line before anything is typed.
+  # A remote callee gets the same file, written on THAT box over the dial's own ssh
+  # target: JSON on stdin (never argv, so it stays out of the remote `ps`), mktemp
+  # mode 0600, and only the resulting path rides the typed line. Files older than a
+  # week are pruned in the same hop; the remote has no call-dir sweep of its own.
   if hotline_remote_active; then
-    CLAUDE_ARGS+=(--settings "$CALLEE_SETTINGS")
+    CALLEE_SETTINGS_FILE="$CALL_DIR/callee-settings.json"
+    ( umask 077; printf '%s\n' "$CALLEE_SETTINGS" > "$CALLEE_SETTINGS_FILE" )
+    hotline_remote_run 'umask 077; d="$HOME/.agents-hotline/remote-settings"; mkdir -p "$d" && find "$d" -type f -mtime +7 -delete 2>/dev/null; f=$(mktemp "$d/callee-settings.XXXXXX") && cat > "$f" && printf %s "$f"' "$CALLEE_SETTINGS_FILE" \
+      || fail_async "could not write the callee settings file on $(hotline_remote_target): ${HOTLINE_REMOTE_ERR:-no diagnostic}"
+    REMOTE_SETTINGS_PATH=$(printf '%s' "$HOTLINE_REMOTE_OUT" | tr -d '\r\n')
+    [[ "$REMOTE_SETTINGS_PATH" == /* ]] \
+      || fail_async "the callee settings file on $(hotline_remote_target) came back with no usable path: ${REMOTE_SETTINGS_PATH:-empty}"
+    CLAUDE_ARGS+=(--settings "$REMOTE_SETTINGS_PATH")
   else
     CALLEE_SETTINGS_FILE="$CALL_DIR/callee-settings.json"
     ( umask 077; printf '%s\n' "$CALLEE_SETTINGS" > "$CALLEE_SETTINGS_FILE" )
