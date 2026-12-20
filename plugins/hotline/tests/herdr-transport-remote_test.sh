@@ -956,7 +956,8 @@ jq -e '.env.HOTLINE_PROBE_VAR_11 == "value-padding-padding-padding-padding-paddi
        and (.env | length) == 11' "$settings" >/dev/null 2>&1
 check "…the file holds the settings JSON the ssh hop received on stdin" $? \
   "settings=$settings contents=$(cat "$settings" 2>/dev/null | head -c 200)"
-[[ "$(stat -f %Lp "$settings" 2>/dev/null || stat -c %a "$settings" 2>/dev/null)" == "600" ]]
+# GNU first: GNU `stat -f` means filesystem status and succeeds, so it would never fall through.
+[[ "$(stat -c %a "$settings" 2>/dev/null || stat -f %Lp "$settings" 2>/dev/null)" == "600" ]]
 check "…created mode 0600" $? "settings=$settings"
 ! grep -q 'HOTLINE_PROBE_VAR' "$t/ssh.log" 2>/dev/null
 check "…and the JSON never rides an ssh command line (stdin only)" $? \
