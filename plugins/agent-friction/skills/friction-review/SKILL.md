@@ -6,6 +6,7 @@ when_to_use: |
   "how many times did I have to correct my agents" for a period
   ("last 7 days", "2026-12-15 to 2026-12-20"). Default period: the last 7 days.
   Not for fixing the rules or instructions behind the corrections.
+disable-model-invocation: true
 argument-hint: "[period, e.g. 'last 14 days' or '2026-12-15 2026-12-20']"
 allowed-tools: "Bash(python3 */extract.py *) Bash(date *) Bash(ls *) Read Write Grep"
 ---

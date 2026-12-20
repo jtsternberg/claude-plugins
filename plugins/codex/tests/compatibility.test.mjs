@@ -408,8 +408,8 @@ test('explicit-only inventory has mirrored Codex policy and risk classification'
 	// is model-invocable so a publishing agent can generate featured-image prompts;
 	// `thinking-tools:no-meat-proxy` is model-invocable so unattended runs can shape updates for humans. Update the number *and*
 	// regenerate docs/codex/explicit-only-invocation-policy.md when this changes.
-	assert.equal(report.explicitOnly.length, 33);
-	assert.equal(report.codexExplicitOnly.length, 33);
+	assert.equal(report.explicitOnly.length, 34);
+	assert.equal(report.codexExplicitOnly.length, 34);
 });
 
 test('explicit-only policy doc agrees with the auditor it summarizes', () => {

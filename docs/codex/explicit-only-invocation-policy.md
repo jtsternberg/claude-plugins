@@ -38,15 +38,16 @@ node scripts/audit-explicit-invocation-policy.mjs
 
 Current summary:
 
-- Explicit-only skills: 33
-- Codex explicit-only policies: 33
+- Explicit-only skills: 34
+- Codex explicit-only policies: 34
 - coordination-side-effect: 1
 - external-side-effect: 4
-- local-side-effect: 20
+- local-side-effect: 21
 - read-only-or-advisory: 8
 
 | Skill | Side-effect risk | Policy |
 | --- | --- | --- |
+| `agent-friction:friction-review` | local-side-effect | explicit-only in both harnesses |
 | `address-pr-comments:address-pr-comments` | external-side-effect | explicit-only in both harnesses |
 | `address-pr-comments:address-pr-comments-human` | local-side-effect | explicit-only in both harnesses |
 | `beads-workflow:fix-findings-beads-tasks` | local-side-effect | explicit-only in both harnesses |

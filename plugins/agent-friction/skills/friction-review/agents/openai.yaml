@@ -1,0 +1,5 @@
+interface:
+  display_name: Friction Review
+  short_description: Count and classify the times you corrected an agent over a period
+policy:
+  allow_implicit_invocation: false

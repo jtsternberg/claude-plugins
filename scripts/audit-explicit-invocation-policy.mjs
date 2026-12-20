@@ -7,6 +7,7 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REPO = path.resolve(SCRIPT_DIR, '..');
 
 export const RISK_BY_SKILL = new Map([
+	['agent-friction:friction-review', ['local-side-effect', 'Reads session transcripts and writes extraction and incident files to a private data directory.']],
 	['beads-workflow:fix-findings-beads-tasks', ['local-side-effect', 'Creates Beads tasks, edits files, and commits fixes.']],
 	['beads-workflow:tackle-epic', ['local-side-effect', 'Claims and closes Beads work, edits files, commits, and prepares PRs.']],
 	['bible:bible-nlt-lookup', ['read-only-or-advisory', 'Reads scripture references from the NLT API.']],
