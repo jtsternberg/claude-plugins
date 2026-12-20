@@ -5,6 +5,7 @@ Finds the moments a user corrected, rejected, or had to repeat themselves to a C
 - `extract.py`: stdlib Python, local only, no network. Reads Claude Code and Codex transcripts, writes the user's messages with the surrounding agent text into per-period bundles.
 - `references/classify-spec.md`: how a model reads the bundles and records each correction.
 - `friction-review` skill: runs a period end to end (extract, classify, check a sample, update `series.csv`).
+- `hooks/`: two deterministic checks that keep memory notes (`~/.claude/projects/<project>/memory/*.md`) from being saved badly or going stale. See [Memory notes](#memory-notes).
 
 ## Data
 
@@ -17,3 +18,25 @@ Finds the moments a user corrected, rejected, or had to repeat themselves to a C
 ```bash
 python3 extract.py --start 2026-12-15 --end 2026-12-20   # US Eastern dates, --end exclusive
 ```
+
+## Memory notes
+
+Claude Code keeps one markdown file per note in a project's memory folder. Three failures recur: a one-time correction saved as a blanket rule with no record of whose word it is; a fact about the world that is still read as true months later; a temporary state with no end. Both hooks read only frontmatter and make no model calls. Fields live under `metadata:`, next to `type:`.
+
+```yaml
+metadata:
+  type: project
+  kind: fact              # stance (how to work; lasts) | fact (true when checked) | temporary (true until something ends)
+  source: 'agent: read the deploy config'   # the person's words in quotes with a date, or "agent: <what it was inferred from>"
+  checked: 2026-12-20     # fact: date last verified
+  recheck_after: 2027-01-19   # fact: optional, default checked + 30 days
+  check: run the status command   # fact: optional, how to verify
+  until: launch; look again 2027-01-03   # temporary: a date, or the ending condition plus a date to look again
+  harm: an unreviewed change ships   # agent-sourced never / must not / always ask rules only
+```
+
+**Write check** (`hooks/memory-note-check.py`, PreToolUse on `Write|Edit`). Rebuilds the note as the call would leave it and denies, with a reason that says what to add, when `kind` or `source` is missing or invalid, a `fact` has no `checked` date, a `temporary` has no dated `until`, or a note with `source: agent` (other than a fact) states an absolute prohibition without `harm`. `MEMORY.md` and files outside a `projects/<project>/memory/` folder are ignored. Editing a note that already existed is allowed whenever the edit adds no problem the note did not already have, so a small fix to an old note passes and a half-fixed note keeps passing. Set `AGENT_FRICTION_MEMORY_CHECK=off` to disable it. It fails open on any error.
+
+**Due sweep** (`hooks/memory-due-sweep.py`, SessionStart on `startup|resume`). Lists notes whose `recheck_after` (or `checked` + 30 days for a fact, or the earliest date in a temporary's `until`) is past, oldest first, in at most ten lines. Prints nothing when none are due and never fails a session start. By hand: `python3 hooks/memory-due-sweep.py --dir <memory folder> [--today YYYY-MM-DD]`.
+
+Enable by installing the plugin; its `hooks/hooks.json` registers both. These hooks are a Claude Code feature; Codex does not run them.
