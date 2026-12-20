@@ -246,6 +246,14 @@
       "category": "Coding"
     },
     {
+      "name": "agent-friction",
+      "source": {
+        "source": "local",
+        "path": "./plugins/agent-friction"
+      },
+      "category": "Coding"
+    },
+    {
       "name": "mac-caffeinate",
       "source": {
         "source": "local",

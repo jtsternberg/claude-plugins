@@ -24,7 +24,7 @@ start and selected plugins. See [site maintenance](docs/site.md) for the Jekyll 
 
 ### Claude Code
 
-Add the marketplace and install any of its 39 listed plugins:
+Add the marketplace and install any of its 40 listed plugins:
 
 ```bash
 claude plugin marketplace add jtsternberg/claude-plugins
@@ -57,7 +57,7 @@ installation, then mention a skill as `$<plugin>:<skill-name>`; for example,
 
 To install one self-contained repository skill instead of a whole plugin, see
 [standalone Codex skills](docs/codex/standalone-skills.md). For commands,
-updates, catalog scope, and all 40 plugin names, see the
+updates, catalog scope, and all 41 plugin names, see the
 [compatibility guide](docs/compatibility.md).
 
 ---
@@ -66,7 +66,7 @@ updates, catalog scope, and all 40 plugin names, see the
 
 These are selected plugins and workflows. The
 [support matrix](docs/compatibility.md#plugin-support-matrix) is the complete
-40-name inventory and the authority for harness availability.
+41-name inventory and the authority for harness availability.
 
 ### Skills
 
@@ -153,6 +153,11 @@ Reads meeting transcripts, summaries, attendees, and notes from the Google AI Ed
 Research infrastructure for Claude Code. Ships `fetch-docs` — pulls a URL's raw content into a local file so Claude reads the authoritative source instead of WebFetch's filtered summary. Works on any http/https URL; optional HTML→markdown conversion via `npx`.
 
 **Install:** `claude plugin install research-tools@jtsternberg`
+
+#### 🧭 [agent-friction](plugins/agent-friction)
+Measures how often you corrected, rejected, or repeated yourself to Claude Code and Codex agents in a date window. A local stdlib-Python extractor builds per-period bundles of your messages with the agent text around them; the `friction-review` skill has a model classify each correction, spot-checks the result against raw transcripts (precision and recall), and tracks the rate per 100 messages across periods. Bundles hold private conversation text and stay under `~/.agent-friction/` (or `$AGENT_FRICTION_DIR`).
+
+**Install:** `claude plugin install agent-friction@jtsternberg`
 
 #### 🪟 [cmux-cli](plugins/cmux-cli)
 Control [cmux](https://cmux.sh) (macOS terminal multiplexer / workspace manager) from the command line. Bundled workflows cover the two common agent tasks — opening a side-by-side surface in the current window, and finding / reading / driving another tab by name or on-screen content. Also exposes notifications, sidebar progress pills, tmux-compat commands, SSH remote workspaces, and the embedded browser. Includes an `auto-rename` skill that summarizes what a tab or workspace is doing (including claude/codex agent sessions) and gives it a concise, meaningful name.

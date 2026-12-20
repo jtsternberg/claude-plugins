@@ -12,7 +12,7 @@ Claude Code and Codex resolve separate catalogs. The Codex catalog is generated
 from the Claude Code one and offers every plugin except those marked
 `NOT_AVAILABLE` in `scripts/codex-catalog.config.json`; Codex-only plugins are
 the reverse. The matrix below is the current inventory —
-39 entries in the Claude Code catalog, 40 names across both. Recheck this guide
+40 entries in the Claude Code catalog, 41 names across both. Recheck this guide
 after a client upgrade or a catalog change.
 
 ## Install and invoke
@@ -126,6 +126,7 @@ state, or user configuration. Those constraints are noted in the last column.
 | --- | --- | --- | --- |
 | [agentmail](../plugins/agentmail) | Available | Available | Requires the `agentmail` CLI and an `AGENTMAIL_API_KEY`. |
 | [beads-workflow](../plugins/beads-workflow) | Available | Available | Both workflows support [standalone skill installation](codex/standalone-skills.md); requires the `bd` CLI for Beads work. |
+| [agent-friction](../plugins/agent-friction) | Available | Available | Requires `python3`; reads local Claude Code and Codex transcripts. |
 | [bible](../plugins/bible) | Available | Available | Requires the configured Bible API access. |
 | [cmux-cli](../plugins/cmux-cli) | Available | Available | macOS only; requires cmux.app and its `cmux` executable. |
 | [codex](../plugins/codex) | Not offered | Available | Codex-native model-stance and delegation skills. |

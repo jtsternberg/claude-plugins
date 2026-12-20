@@ -1,0 +1,9 @@
+{
+  "name": "agent-friction",
+  "description": "Finds the moments a user corrected, rejected, or repeated themselves to a Claude Code or Codex agent in a date window, so the instructions and tooling that caused them can be fixed. Ships a local transcript extractor and the friction-review skill.",
+  "version": "0.1.0",
+  "author": {
+    "name": "JT Sternberg",
+    "url": "https://github.com/jtsternberg"
+  }
+}
