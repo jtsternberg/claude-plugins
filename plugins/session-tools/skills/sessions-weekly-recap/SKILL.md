@@ -86,14 +86,7 @@ Resolution order:
 
 ```!
 # Codex: this path resolves under Claude Code; substitute the directory containing this SKILL.md.
-SKILL_DIR="${CLAUDE_SKILL_DIR}"
-if [ -n "${SESSIONS_RECAP_EXAMPLE:-}" ] && [ -r "${SESSIONS_RECAP_EXAMPLE:-}" ]; then
-  echo "<!-- style anchor: user override (\$SESSIONS_RECAP_EXAMPLE=$SESSIONS_RECAP_EXAMPLE) -->"
-  cat "$SESSIONS_RECAP_EXAMPLE"
-else
-  echo "<!-- style anchor: bundled default -->"
-  cat "$SKILL_DIR/references/EXAMPLE-WEEKLY.md"
-fi
+bash "${CLAUDE_SKILL_DIR}/scripts/style-anchor.sh"
 ```
 
 #### Daily Writing Guidelines
