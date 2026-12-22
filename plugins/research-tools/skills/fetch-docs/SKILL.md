@@ -10,7 +10,7 @@ when_to_use: |
   Also use proactively whenever you're about to call WebFetch on a docs
   page, API reference, README, or changelog — fetch-docs is strictly more
   grounded because the full source lands in a file you can Read.
-allowed-tools: "Bash(bash */scripts/fetch-docs.sh *) Bash(curl *) Bash(npx *) Read"
+allowed-tools: "Bash(bash \"*/scripts/fetch-docs.sh\" *) Bash(bash */scripts/fetch-docs.sh *) Bash(curl *) Bash(npx *) Read"
 ---
 
 # fetch-docs
@@ -25,8 +25,7 @@ When Claude Code calls WebFetch, a small-model pass filters the page through the
 
 ```!
 # Codex: this path resolves under Claude Code; substitute the directory containing this SKILL.md.
-SKILL_DIR="${CLAUDE_SKILL_DIR}"
-bash "$SKILL_DIR/scripts/fetch-docs.sh" --check
+bash "${CLAUDE_SKILL_DIR}/scripts/fetch-docs.sh" --check
 ```
 
 (The check runs through the script rather than an inline `(cmd && echo) || echo` one-liner — a compound command like that trips Claude Code's shell-operator permission gate, whereas the script invocation is covered by this skill's `allowed-tools`.)
