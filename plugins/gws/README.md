@@ -215,7 +215,8 @@ across shell sessions and agent invocations.
 ## Install
 
 ```bash
-claude plugins add /path/to/claude-plugins/plugins/gws
+claude plugin marketplace add jtsternberg/claude-plugins
+claude plugin install gws@jtsternberg
 ```
 
 ## What's Included

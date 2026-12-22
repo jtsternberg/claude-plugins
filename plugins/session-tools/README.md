@@ -5,13 +5,14 @@ Tools for working with Claude Code session transcripts stored under `~/.claude/p
 ## Install
 
 ```bash
+claude plugin marketplace add jtsternberg/claude-plugins
 claude plugin install session-tools@jtsternberg
 ```
 
-Or locally:
+Or load a local checkout for one session:
 
 ```bash
-claude plugins add /path/to/claude-plugins/plugins/session-tools
+claude --plugin-dir /path/to/claude-plugins/plugins/session-tools
 ```
 
 ---
