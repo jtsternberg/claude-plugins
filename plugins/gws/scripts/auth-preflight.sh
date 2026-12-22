@@ -2,10 +2,12 @@
 # Report the gws authentication state precisely, and exit non-zero only when the
 # resolved account genuinely cannot make API calls.
 #
-# Usage: auth-preflight.sh [--quiet] [--json]
+# Usage: auth-preflight.sh [--quiet] [--json] [--load]
 #   --quiet  Print nothing when authenticated (diagnosis still goes to stderr on
 #            failure). For use as a script guard.
 #   --json   Emit a machine-readable state object on stdout.
+#   --load   For a skill's load-time ! block: always exit 0, and print a final
+#            "auth-preflight exit N" line when the real status is non-zero.
 #
 # Why this exists: `gws auth status` writes "Using keyring backend: keyring" to
 # stderr on EVERY invocation. Callers that merged stderr into stdout before
@@ -24,13 +26,25 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/account-common.sh"
 
+# A non-zero exit from a load-time ! block replaces the whole skill with an error,
+# and an `|| echo` fallback in the block trips Claude Code's shell-operator
+# permission gate, so the fallback lives here.
+args=()
+for a in "$@"; do [[ "$a" == --load ]] || args+=("$a"); done
+if (( ${#args[@]} < $# )); then
+  rc=0
+  bash "$0" ${args[@]+"${args[@]}"} || rc=$?
+  (( rc == 0 )) || echo "auth-preflight exit $rc"
+  exit 0
+fi
+
 QUIET=false
 AS_JSON=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --quiet) QUIET=true; shift ;;
     --json)  AS_JSON=true; shift ;;
-    -h|--help) sed -n '2,9p' "$0" >&2; exit 0 ;;
+    -h|--help) sed -n '2,11p' "$0" >&2; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
 done

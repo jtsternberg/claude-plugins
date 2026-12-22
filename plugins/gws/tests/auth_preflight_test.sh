@@ -213,5 +213,11 @@ else
     "'not on PATH'" "$OUT"
 fi
 
+# --- --load: a load-time ! block aborts the skill on non-zero, so report it ----
+setup loadflag
+OUT="$(PATH="/usr/bin:/bin" bash "$PREFLIGHT" --load 2>&1)"; RC=$?
+[[ "$RC" -eq 0 && "$OUT" == *"not on PATH"* && "$OUT" == *"auth-preflight exit 1"* ]] && ok \
+  || bad "--load exits 0 and reports the real status" "rc=0, diagnosis + 'auth-preflight exit 1'" "rc=$RC out=$OUT"
+
 echo "$PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]] || exit 1

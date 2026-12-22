@@ -103,8 +103,7 @@ message naming which rungs were tried and why each failed.
 
 ```!
 # Codex: this path resolves under Claude Code; substitute the directory containing this plugin.
-PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT}"
-bash "$PLUGIN_ROOT/scripts/auth-preflight.sh"
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/auth-preflight.sh" --load
 ```
 
 ## Task (rung 1)

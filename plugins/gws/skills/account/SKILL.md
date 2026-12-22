@@ -21,8 +21,7 @@ is stored in its own config directory under `~/.config/gws-accounts/<label>/`.
 
 ```!
 # Codex: this path resolves under Claude Code; substitute the directory containing this plugin.
-PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT}"
-bash "$PLUGIN_ROOT/scripts/auth-preflight.sh"
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/auth-preflight.sh" --load
 ```
 
 Read that output carefully — it distinguishes three states that a plain
