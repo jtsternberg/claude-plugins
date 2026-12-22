@@ -32,6 +32,11 @@ review/PR time; the `publish-release` runbook runs that scan at ship time.
 - **Script headers and `--help` output are documentation.** A header describing a
   dead mode misleads whoever runs the script, at README severity. Same grep as
   above — it's why the sweep includes `scripts/`. (claude-plugins-zrq1, b53cf1e)
+- **Verify a load-time `!` block under `--permission-mode default`, never bypass.** A
+  block the gate refuses, or one that exits non-zero, replaces the whole skill with an
+  error, and bypass hides both: 13 of 19 such skills failed this way. Rule and recipe:
+  CLAUDE.md "Load-time `!` blocks"; check with `scripts/probe-bang-blocks.sh`.
+  (claude-plugins-6ri5)
 - **Write rules as if they had always been true.** "No longer", "used to",
   "previously" force readers to learn the history before the rule. Grep changed
   docs for those phrases before committing. (claude-plugins-zrq1)
