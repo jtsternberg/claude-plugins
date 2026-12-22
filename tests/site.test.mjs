@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
@@ -102,4 +102,15 @@ test('heading links preserve existing IDs and identify their destination accessi
   const anchor = setup().headingLinks[0];
   assert.equal(anchor.href, '#quick-start');
   assert.equal(anchor['aria-label'], 'Permalink to Quick start');
+});
+
+test('plugin links on site pages lead to a guide page on the site', () => {
+  const repo = new URL('../', import.meta.url);
+  const home = [...readFileSync(new URL('index.html', repo), 'utf8').match(/<ul class="plugin-list">[\s\S]*?<\/ul>/)[0].matchAll(/<a href="([^"]+)"/g)]
+    .map(([, href]) => href.match(/^\{\{ '\/(plugins\/[^']+\/)' \| relative_url \}\}$/)?.[1] ?? href);
+  const matrix = [...readFileSync(new URL('docs/compatibility.md', repo), 'utf8').matchAll(/\]\(\.\.\/(plugins\/[^)#]+)\)/g)].map(([, path]) => path);
+  assert.ok(home.length && matrix.length);
+  // jekyll-readme-index only gives a directory a page when it has a README.
+  const broken = [...home, ...matrix].filter((path) => !path.startsWith('plugins/') || !path.endsWith('.md') && !existsSync(new URL(`${path.replace(/\/$/, '')}/README.md`, repo)));
+  assert.deepEqual(broken, []);
 });

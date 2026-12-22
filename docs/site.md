@@ -14,7 +14,9 @@ content. Old homepage section links forward to that guide when the section is
 not part of the new homepage. The README and compatibility guide remain the
 detailed installation references.
 The guide stays at the site root so its relative links retain their original
-base; directories without a README link to their source on GitHub.
+base. A plugin directory gets a page only when it has a README, so every plugin
+needs one. Link to that page, not to the source on GitHub; the `pr-workflow` group
+uses its `bundle` page.
 
 Colors and responsive layouts live in `assets/css/site.css`. Dark mode uses
 chocolate and orange with a pale teal action color; light mode uses warm ivory,

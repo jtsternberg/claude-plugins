@@ -124,7 +124,7 @@ Cross-workspace communication for agent sessions — dial another workspace to a
 
 **Install:** `claude plugin install hotline@jtsternberg` or `codex plugin add hotline@jtsternberg`
 
-#### 🧠 [thinking-tools](https://github.com/jtsternberg/claude-plugins/tree/main/plugins/thinking-tools)
+#### 🧠 [thinking-tools](plugins/thinking-tools)
 Metacognitive reasoning frameworks for careful decision-making. Ships `chestertons-fence` (investigate before removing), `pink-elephant` (rewrite counterproductive prohibitions as positive directives), `interview-mode` (after two rejected drafts of the same artifact, stop generating variants and interview the user to build from their own wording), `no-meat-proxy` (rewrite what you're about to hand over so the reader can relay it in their own words instead of forwarding your text verbatim), and `dont-lead-the-witness` (when you want a genuine response — testing an agent, asking for a review, questioning the user — ask the way the real situation would, with no hint of the answer you expect, and judge by observation), `sunk-cost-fallacy` (when a path keeps getting extended because of what it already cost, rebuild the case from only what lies ahead, starting with your own track record of "almost done" calls), `occams-razor` (when an explanation or design rests on more assumptions than the evidence requires, start from the plain version and make every extra assumption earn its place), and `first-principles` (before refusing or rerouting a request over a rule, trace the rule to something observed; act if it was only assumed, surface it if it's real).
 
 **Install:** `claude plugin install thinking-tools@jtsternberg`
@@ -203,7 +203,7 @@ Skills for creating git commits from staged or unstaged files with AI-generated 
 
 **Install:** `claude plugin install git-commits@jtsternberg`
 
-#### 🔀 [pr-workflow](https://github.com/jtsternberg/claude-plugins/tree/main/plugins/pr-workflow) — plugin group
+#### 🔀 [pr-workflow](plugins/pr-workflow/bundle) — plugin group
 Five single-purpose PR plugins, installable together or one at a time. `pr-workflow`
 itself is a [dependency-only bundle](plugins/pr-workflow/bundle): installing it installs
 all five, and you can then disable the bundle to drop the ones you don't want.
