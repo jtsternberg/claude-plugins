@@ -9,10 +9,12 @@
 # before any modification.
 #
 # Usage:
-#   install-claude-md-rule.sh <fable-mode|fable-delegate> [--target <path>] [--check] [--remove]
+#   install-claude-md-rule.sh <fable-mode|fable-delegate> [--target <path>] [--check|--status] [--remove]
 #
 #   --target <path>  CLAUDE.md to edit (default: ~/.claude/CLAUDE.md)
 #   --check          Exit 0 if the rule is already installed, 1 if not. No writes.
+#   --status         Print the same state, always exit 0 (for a load-time ! block,
+#                    where a non-zero exit replaces the whole skill with an error).
 #   --remove         Remove the managed block instead of installing it.
 
 set -euo pipefail
@@ -21,7 +23,7 @@ trap 'exit 130' INT
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN_ROOT="$(dirname "$SCRIPT_DIR")"
 
-usage() { sed -n '3,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 RULE_ID="${1:-}"; shift || true
 TARGET="$HOME/.claude/CLAUDE.md"
@@ -30,6 +32,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --target) TARGET="$2"; shift 2 ;;
     --check)  MODE="check"; shift ;;
+    --status) MODE="status"; shift ;;
     --remove) MODE="remove"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
@@ -61,6 +64,10 @@ $END_MARK"
 
 installed() { [ -f "$TARGET" ] && grep -qF "$BEGIN_MARK" "$TARGET"; }
 
+if [ "$MODE" = "status" ]; then
+  if installed; then echo "installed: $RULE_ID in $TARGET"; else echo "not installed: $RULE_ID in $TARGET"; fi
+  exit 0
+fi
 if [ "$MODE" = "check" ]; then
   if installed; then echo "installed: $RULE_ID in $TARGET"; exit 0
   else echo "not installed: $RULE_ID in $TARGET"; exit 1; fi

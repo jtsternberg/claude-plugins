@@ -3,6 +3,7 @@ name: fable-mode
 description: "Operating stance for trustworthy agent judgment. Use when a main agent on an Opus- or Sonnet-level model starts substantive work — debugging, investigation, refactoring, scope/autonomy calls — or is about to end a turn with a menu of questions. Not for Haiku."
 when_to_use: |
   Also for judgment calls about when to ask vs. act. Sonnet agents must load the bundled guardrails reference first.
+allowed-tools: 'Bash(bash "*/scripts/install-claude-md-rule.sh" fable-mode --status)'
 ---
 
 # Think Like Fable
@@ -46,7 +47,7 @@ And the third: **what in my reply is work for them?** For each item, is it their
 
 ## Make it durable (occasional offer)
 
-This skill only helps when it fires. A rule in the user's `~/.claude/CLAUDE.md` makes it automatic for every future Opus session. Current install state (checked at skill load): !`bash ${CLAUDE_PLUGIN_ROOT}/scripts/install-claude-md-rule.sh fable-mode --check || true`
+This skill only helps when it fires. A rule in the user's `~/.claude/CLAUDE.md` makes it automatic for every future Opus session. Current install state (checked at skill load): !`bash "${CLAUDE_PLUGIN_ROOT}/scripts/install-claude-md-rule.sh" fable-mode --status`
 
 If (and only if) that reports not installed — once per session at most, and only after the skill has visibly earned its keep in the current conversation — offer the user: *"Want me to add a fable-mode rule to your ~/.claude/CLAUDE.md so Opus sessions pick this up automatically?"* On yes:
 
