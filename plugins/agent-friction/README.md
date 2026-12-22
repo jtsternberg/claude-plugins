@@ -5,6 +5,7 @@ Finds the moments a user corrected, rejected, or had to repeat themselves to a C
 - `extract.py`: stdlib Python, local only, no network. Reads Claude Code and Codex transcripts, writes the user's messages with the surrounding agent text into per-period bundles.
 - `references/classify-spec.md`: how a model reads the bundles and records each correction.
 - `friction-review` skill: runs a period end to end (extract, classify, check a sample, update `series.csv`).
+- `off-track` skill: say "off track" when an agent drifted from your request. It states what was asked, what it did, which rule it leaned on and whose word that is, then does the work. Invoke with `/agent-friction:off-track` (Codex: `$agent-friction:off-track`).
 - `hooks/`: two deterministic checks that keep memory notes (`~/.claude/projects/<project>/memory/*.md`) from being saved badly or going stale. See [Memory notes](#memory-notes).
 
 ## Data

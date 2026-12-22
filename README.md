@@ -155,7 +155,7 @@ Research infrastructure for Claude Code. Ships `fetch-docs` — pulls a URL's ra
 **Install:** `claude plugin install research-tools@jtsternberg`
 
 #### 🧭 [agent-friction](plugins/agent-friction)
-Measures how often you corrected, rejected, or repeated yourself to Claude Code and Codex agents in a date window. A local stdlib-Python extractor builds per-period bundles of your messages with the agent text around them; the `friction-review` skill has a model classify each correction, spot-checks the result against raw transcripts (precision and recall), and tracks the rate per 100 messages across periods. Bundles hold private conversation text and stay under `~/.agent-friction/` (or `$AGENT_FRICTION_DIR`).
+Measures how often you corrected, rejected, or repeated yourself to Claude Code and Codex agents in a date window. A local stdlib-Python extractor builds per-period bundles of your messages with the agent text around them; the `friction-review` skill has a model classify each correction, spot-checks the result against raw transcripts (precision and recall), and tracks the rate per 100 messages across periods. Bundles hold private conversation text and stay under `~/.agent-friction/` (or `$AGENT_FRICTION_DIR`). The `off-track` skill resets an agent that drifted from your request and has it do the work.
 
 **Install:** `claude plugin install agent-friction@jtsternberg`
 
