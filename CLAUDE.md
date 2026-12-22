@@ -78,6 +78,7 @@ RUN_ALL_JOBS=1 bash tests/run-all.sh    # serial, for debugging the runner
 ```
 
 - **What to run:** only the suites that cover what you changed, called directly (`bash <file>`, `node --test <file>`, `python3 -m unittest discover -s <dir>`). Leave the full suite to CI, which runs it on every push to `main` and every PR. For a prose-only `SKILL.md` edit, run the skill checks above.
+- **CI result:** work isn't complete until CI passes on the commit you pushed. Find its run with `gh run list --commit <full-sha>`, wait with `gh run watch <run-id> --exit-status` in the background, and fix any failure your change caused.
 - **Skips:** a skipped suite isn't a pass. The runner prints each skip with its reason. Before gating a suite on a runtime, confirm that CI installs it, because a suite that always skips still leaves CI green.
 - **Isolation:** a test never reads or writes the real HOME, `~/.claude*` or `~/.codex*`. `run-all.sh` enforces this, but a suite run directly gets no protection, so each harness sets its own scratch `HOME` and `CLAUDE_CONFIG_DIR`. A second account's `settings.json` can be a symlink to the main one.
 - **Stubs:** stub databases, APIs and `cmux` through `PATH`. For real beads state, use [bd-fake](https://github.com/jtsternberg/bd-fake), which CI would need an install step for. Tests must never touch a real beads database.
@@ -114,6 +115,6 @@ Python suites use stdlib `unittest`; pytest-style functions aren't collected. Ba
 - Track work in beads. `bd prime` has the commands. File follow-up work as you notice it, with `--deps discovered-from:<id>`.
 - Beads data is public: `bd dolt push` sends it to this GitHub repo. Keep private details out of issues.
 - `.beads/interactions.jsonl` is tracked by git, so commit it with your work.
-- Commit as you go, and push without waiting to be asked. Before you end a session, run `git pull --rebase`, `bd dolt push` and `git push`, then confirm with `git status` that the branch is up to date with origin. Unpushed work is stranded on this machine.
+- Commit as you go, and push without waiting to be asked. Before you end a session, run `git pull --rebase`, `bd dolt push` and `git push`, then confirm with `git status` that the branch is up to date with origin. Unpushed work is stranded on this machine. Then check the CI result, as described under Testing.
 - Before you end a session, close finished issues, and remove only the branches, worktrees and stashes you created. Other agents work in this checkout.
 - Never commit `HANDOFF*.md` files. They are session artifacts.
