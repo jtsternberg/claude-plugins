@@ -44,6 +44,12 @@ rejects 'rejects placeholders in inline dynamic context' dynamic-placeholder \
 	"$(fixture dyn-inline 'Docs: !`bash "<absolute skill directory>/scripts/run.sh"`')"
 rejects 'rejects placeholders in fenced dynamic context' dynamic-placeholder \
 	"$(fixture dyn-fenced '```!' 'bash "<plugin directory>/scripts/run.sh"' '```')"
+rejects 'rejects a variable assignment in fenced dynamic context' dynamic-assignment \
+	"$(fixture dyn-assign '```!' '# Codex: substitute the skill directory.' 'SKILL_DIR="${CLAUDE_SKILL_DIR}"' 'bash "$SKILL_DIR/scripts/run.sh"' '```')"
+rejects 'rejects a variable assignment in inline dynamic context' dynamic-assignment \
+	"$(fixture dyn-assign-inline 'Docs: !`SKILL_DIR="${CLAUDE_SKILL_DIR}"; bash "$SKILL_DIR/scripts/run.sh"`')"
+accepts 'accepts an assignment in an ordinary bash block' \
+	"$(fixture plain-assign '```bash' 'SKILL_DIR="${CLAUDE_SKILL_DIR}"' 'bash "$SKILL_DIR/scripts/run.sh"' '```')"
 rejects 'rejects Claude path tokens in Codex-only prose' codex-prose-token \
 	"$(fixture codex-token 'Codex: run ${CLAUDE_SKILL_DIR}/scripts/run.sh yourself.')"
 rejects 'rejects the argument token in Codex-only prose' codex-prose-arguments \

@@ -15,7 +15,7 @@ Look for the skill at the provided path, or in `.claude/skills/$ARGUMENTS/` or `
 
 Codex: this path resolves under Claude Code; substitute the directory containing this SKILL.md.
 
-Skills docs cached at: !`SKILL_DIR="${CLAUDE_SKILL_DIR}"; bash "$SKILL_DIR/scripts/fetch-docs.sh"`
+Skills docs cached at: !`bash "${CLAUDE_SKILL_DIR}/scripts/fetch-docs.sh"`
 
 Read the docs from that path. If the path doesn't exist or the file is empty, tell the user the docs URL is unreachable and stop.
 

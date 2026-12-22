@@ -118,6 +118,21 @@ $(awk '
 ' "$file")
 EOF
 
+	# Claude Code's permission gate refuses a dynamic block that sets a variable
+	# ("can't be checked before it runs"), and a refused block replaces the whole
+	# skill with an error. Only bypassPermissions hides it.
+	while IFS= read -r line; do
+		[ -n "$line" ] && report "$file" "$line" dynamic-assignment \
+			'dynamic (!) context sets a variable, which fails the permission gate and aborts the skill load; inline the bare token: bash "${CLAUDE_SKILL_DIR}/scripts/x.sh"'
+	done <<EOF
+$(awk '
+	/^[[:space:]]*```!/ { fenced = 1; next }
+	fenced && /^[[:space:]]*```[[:space:]]*$/ { fenced = 0; next }
+	fenced && /^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=/ { print NR; next }
+	!fenced && match($0, /!`[^`]*`/) && substr($0, RSTART, RLENGTH) ~ /(^!`|[;&|][[:space:]]*)[A-Za-z_][A-Za-z0-9_]*="?\$/ { print NR }
+' "$file")
+EOF
+
 	if frontmatter_has "$file" '^disable-model-invocation:[[:space:]]*true[[:space:]]*$'; then
 		yaml="$(dirname "$file")/agents/openai.yaml"
 		if ! grep -Eq '^[[:space:]]*allow_implicit_invocation:[[:space:]]*false' "$yaml" 2>/dev/null; then
