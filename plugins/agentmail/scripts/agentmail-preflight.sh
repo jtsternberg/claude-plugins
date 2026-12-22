@@ -35,6 +35,11 @@
 #       Reachability unknown — deliberately NOT reported as a bad key.
 #   64  usage error
 #
+# --load (for the skill's load-time ! block) always exits 0 and prints the real
+# status as a final "agentmail-preflight exit N" line when it is non-zero: a
+# non-zero ! block replaces the whole skill with an error, and an `|| echo`
+# fallback in the block trips Claude Code's shell-operator permission gate.
+#
 # There is deliberately no "org unverified" exit code. The AgentMail API exposes
 # no verification field on any documented GET (`organizations get` returns
 # counts/limits/billing; `/v0/auth/me` returns scope), so an unverified org is
@@ -51,15 +56,25 @@ LOCAL_ONLY=0
 
 usage() {
 	cat <<'EOF'
-Usage: agentmail-preflight.sh [--local]
+Usage: agentmail-preflight.sh [--local] [--load]
 
   --local   Offline check only (CLI presence, version, key set). No network.
             Exits 0 when both are present.
+  --load    Always exit 0; print "agentmail-preflight exit N" when N is non-zero.
 
 With no flag, additionally runs one authenticated probe against the AgentMail
 API and exits 0 (accepted) / 12 (rejected) / 30 (probe inconclusive).
 EOF
 }
+
+args=()
+for a in "$@"; do [ "$a" = --load ] || args+=("$a"); done
+if [ "${#args[@]}" -lt $# ]; then
+	rc=0
+	bash "$0" ${args[@]+"${args[@]}"} || rc=$?
+	[ "$rc" -eq 0 ] || echo "agentmail-preflight exit $rc"
+	exit 0
+fi
 
 while [ $# -gt 0 ]; do
 	case "$1" in

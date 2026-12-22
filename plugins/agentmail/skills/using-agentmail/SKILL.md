@@ -4,6 +4,7 @@ description: "Send and receive email for an AI agent via the AgentMail API and `
 when_to_use: "Use when the user wants an agent to have its own email or to act on email: sign up, create/list inboxes, send, check for new mail, read a message or thread, reply/forward, draft, or schedule a send. Also for questions about the agent's own mail identity ('what is your email address?', 'do you have an inbox?') — no email verb, but still fire: check `agentmail inboxes list` before claiming it has none. Also when setup is failing — missing CLI, missing/rejected AGENTMAIL_API_KEY (a bad key returns a bare 403, no code), or 403 message_rejected on send (org needs OTP verification, or recipient off the allowlist)."
 argument-hint: "[what you want to do with email]"
 allowed-tools:
+  - 'Bash(bash "*/scripts/agentmail-preflight.sh" *)'
   - "Bash(command -v agentmail)"
   - "Bash(agentmail --version)"
   - "Bash(agentmail --help)"
@@ -109,8 +110,7 @@ Codex: this path resolves under Claude Code; substitute the installed plugin dir
 
 ```!
 # Codex: this path resolves under Claude Code; substitute the installed plugin directory.
-PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT}"
-bash "$PLUGIN_ROOT/scripts/agentmail-preflight.sh" --local
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/agentmail-preflight.sh" --local --load
 ```
 
 The preflight lives at the **plugin root**, not in this skill's directory: four skills and
@@ -132,6 +132,8 @@ Exit codes, so you can branch without reading prose: `0` ready (with `--local`: 
 present; without it: key also accepted by a live probe, **including a recognized key that
 is merely scope-limited**) · `10` no CLI · `11` no key · `12` key rejected — malformed,
 revoked, or rotated · `30` probe inconclusive (network/429/5xx — **not** a bad key).
+The load-time block passes `--load`, so a non-zero status shows there as a final
+`agentmail-preflight exit N` line instead.
 
 **`organizations get` is not the auth probe, and must not be used as one.** It has no
 required flags, which made it look like the cheapest check, but it succeeds *only* on an

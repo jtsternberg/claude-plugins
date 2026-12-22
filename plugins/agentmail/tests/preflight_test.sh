@@ -111,6 +111,14 @@ KEY="am_us_STUBKEY0123456789abcdef"
 
 echo "== preflight: exit codes =="
 
+# A load-time ! block that exits non-zero replaces the whole skill with an error,
+# so --load reports the status as text and exits 0.
+out="$(run_case ok 0 "" -- "$SCRIPTS/agentmail-preflight.sh" --local --load)"; rc=$?
+[ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qx 'agentmail-preflight exit 10' \
+	&& printf '%s' "$out" | grep -q 'npm install -g agentmail-cli' \
+	&& ok "--load exits 0 and reports exit 10 as text" \
+	|| bad "--load should exit 0 and print 'agentmail-preflight exit 10'" "rc=$rc out=$out"
+
 out="$(run_case ok 0 "" -- "$SCRIPTS/agentmail-preflight.sh")"; rc=$?
 [ "$rc" -eq 10 ] && ok "no CLI on PATH → exit 10" || bad "no CLI should exit 10, got $rc"
 printf '%s' "$out" | grep -q 'npm install -g agentmail-cli' \
