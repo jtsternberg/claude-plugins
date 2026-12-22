@@ -62,7 +62,7 @@ Also update `plugins/fable/README.md` and `plugins/fable/skills/fable-mode/refer
 
 1. Create the manifest and skills in the layout above. For related but independent skills, prefer a plugin group with a bundle over one multi-skill plugin.
 2. Add an entry to `.claude-plugin/marketplace.json`, the source of truth for what is published. Copy `description` verbatim from the manifest; a test compares them.
-3. If the plugin doesn't work in Codex, add a `policy` override to `scripts/codex-catalog.config.json`.
+3. If the plugin doesn't work in Codex, add its name to `notAvailable` in `scripts/codex-catalog.config.json`.
 4. Run `node scripts/gen-codex-catalog.mjs`. It generates `.agents/plugins/marketplace.json`, so don't edit that file by hand.
 5. Document the plugin in `README.md`, update the plugin counts there and in `docs/compatibility.md`, and add a row to the support matrix in `docs/compatibility.md`. `tests/inventory-counts.test.mjs` checks them.
 
@@ -77,7 +77,7 @@ bash tests/run-all.sh                   # every suite; takes minutes
 RUN_ALL_JOBS=1 bash tests/run-all.sh    # serial, for debugging
 ```
 
-- **What to run:** while developing, run only the suites involved, by calling them directly (`bash <file>`, `node --test <file>`, `python3 -m unittest discover -s <dir>`). Run the full suite once before committing a change to anything a suite executes: scripts, tests, path tokens, `$ARGUMENTS`, hooks, or a manifest or catalog. A prose-only `SKILL.md` edit needs only the skill checks above. CI runs everything.
+- **What to run:** while developing, run only the suites involved, by calling them directly (`bash <file>`, `node --test <file>`, `python3 -m unittest discover -s <dir>`). Run the full suite once, when the work is finished, if it changed anything a suite executes: scripts, tests, path tokens, `$ARGUMENTS`, hooks, or a manifest or catalog. A prose-only `SKILL.md` edit needs only the skill checks above. CI runs everything.
 - **Read the skip count, not just the exit code.** On a machine with cmux, expect 1 skip (`codex: live-plugin`, which calls the real API and needs `CODEX_LIVE=1`). In CI, expect 2 (also `cmux-cli: events-catalog`, which needs a live cmux). Investigate any others. Before gating a suite on a runtime, confirm that CI installs it: 54 tests were once skipped in every CI run while it stayed green.
 - **Isolation:** a test never reads or writes the real HOME, `~/.claude*` or `~/.codex*`. `run-all.sh` enforces this, but a suite run directly gets no protection, so each harness sets its own scratch `HOME` and `CLAUDE_CONFIG_DIR`. A second account's `settings.json` can be a symlink to the main one.
 - **Stubs:** stub databases, APIs and `cmux` through `PATH`. For real beads state, use [bd-fake](https://github.com/jtsternberg/bd-fake), which CI would need an install step for. Tests must never touch a real beads database.
