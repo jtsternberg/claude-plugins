@@ -8,7 +8,7 @@ when_to_use: |
   a recording already on disk (`.m4a`/`.wav`/`.mp3`/`.mp4`) into text on macOS.
   URL-based requests belong to the yt-dlp skill.
   Also when the user names whisper-cpp, WhisperKit, Parakeet, or Apple speech models.
-allowed-tools: "Bash(mw *) Bash(tee *) Bash(pbcopy) Bash(jq *)"
+allowed-tools: 'Bash(bash "*/scripts/mw-context.sh" *) Bash(mw *) Bash(tee *) Bash(pbcopy) Bash(jq *)'
 ---
 
 # MacWhisper CLI
@@ -20,27 +20,31 @@ Control MacWhisper from the terminal. The `mw` binary connects to the running Ma
 ## Prerequisites
 
 ```!
-command -v mw >/dev/null && echo "mw: $(mw version 2>&1)" || echo "mw: NOT INSTALLED — open MacWhisper → Settings → Advanced → Install command-line tool"
+# Codex: this path resolves under Claude Code; substitute the directory containing this SKILL.md.
+bash "${CLAUDE_SKILL_DIR}/scripts/mw-context.sh" version
 ```
 
 If that prints a version, you're ready. Otherwise install the CLI from MacWhisper (**Settings → Advanced → Install**) — it drops a binary at `/usr/local/bin/mw`.
 
-**Currently active model:** !`mw models list 2>/dev/null | awk '/▸/ {print $2; found=1} END {if (!found) print "(none active — run mw models select <id>, or see references/choosing-a-model.md)"}'` — this is what `mw transcribe` will use unless you override with `--model`. For help picking or changing models, read [references/choosing-a-model.md](references/choosing-a-model.md).
+**Currently active model:** !`bash "${CLAUDE_SKILL_DIR}/scripts/mw-context.sh" model` — this is what `mw transcribe` will use unless you override with `--model`. For help picking or changing models, read [references/choosing-a-model.md](references/choosing-a-model.md).
 
 ## Live CLI reference
 
 The `mw` CLI is small; keep these dumps authoritative rather than paraphrasing.
 
 ```!
-mw --help 2>&1
+# Codex: this path resolves under Claude Code; substitute the directory containing this SKILL.md.
+bash "${CLAUDE_SKILL_DIR}/scripts/mw-context.sh" help
 ```
 
 ```!
-mw help transcribe 2>&1
+# Codex: this path resolves under Claude Code; substitute the directory containing this SKILL.md.
+bash "${CLAUDE_SKILL_DIR}/scripts/mw-context.sh" help transcribe
 ```
 
 ```!
-mw help models 2>&1
+# Codex: this path resolves under Claude Code; substitute the directory containing this SKILL.md.
+bash "${CLAUDE_SKILL_DIR}/scripts/mw-context.sh" help models
 ```
 
 ## Output handling

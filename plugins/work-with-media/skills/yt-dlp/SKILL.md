@@ -11,7 +11,7 @@ when_to_use: |
   requests from a URL — "download this as mp3", "transpose this song
   down 2 semitones", "pitch-shift this YouTube link", "give me this in
   a lower key".
-allowed-tools: "Bash(yt-dlp *) Bash(ffmpeg *) Bash(curl *) Bash(mw *) Bash(cat *) Bash(rm /tmp/*)"
+allowed-tools: "Bash(bash \"*/scripts/check-tools.sh\") Bash(yt-dlp *) Bash(ffmpeg *) Bash(curl *) Bash(mw *) Bash(cat *) Bash(rm /tmp/*)"
 ---
 
 # yt-dlp
@@ -21,8 +21,8 @@ Extract text and audio from YouTube, Vimeo, and hundreds of other sites yt-dlp s
 ## Prerequisites
 
 ```!
-(command -v yt-dlp >/dev/null 2>&1 && yt-dlp --version 2>&1 | awk '{print "yt-dlp: " $0}') || echo "yt-dlp: NOT INSTALLED — see references/setup.md"
-(command -v ffmpeg >/dev/null 2>&1 && ffmpeg -version 2>&1 | head -1 | awk '{print "ffmpeg: " $0}') || echo "ffmpeg: NOT INSTALLED — needed only for audio-transcription fallback; see references/setup.md"
+# Codex: this path resolves under Claude Code; substitute the directory containing this SKILL.md.
+bash "${CLAUDE_SKILL_DIR}/scripts/check-tools.sh"
 ```
 
 If either tool is missing, read [references/setup.md](references/setup.md) for install options. `yt-dlp` is required for every workflow below; `ffmpeg` is needed only when falling back to audio transcription.
