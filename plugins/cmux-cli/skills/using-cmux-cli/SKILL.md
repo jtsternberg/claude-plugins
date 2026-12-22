@@ -31,7 +31,7 @@ cmux identify --json --id-format both 2>/dev/null || echo '{"error":"cmux identi
 ```
 
 ```!
-cmux ping
+cmux ping 2>&1 || echo 'cmux ping failed — read command-reference.md Troubleshooting'
 ```
 
 Silent `ping` success means the app is reachable. On failure, read Troubleshooting
