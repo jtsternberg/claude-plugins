@@ -175,6 +175,38 @@ else
 fi
 rm -rf "$tmp"
 
+# Case R1d: the deadline never pre-empts the first probe. Time is whole seconds
+# (date +%s), so a start just before a second boundary makes a 1s budget look
+# spent on the loop's first pass; with the check first, the launch then went out
+# with no probe ever sent (CI flake, dial_wrapper-follow-up-surfaces). --timeout 0
+# reproduces that deterministically.
+tmp=$(mktemp -d "$TMP_ROOT"/hotline-ready-XXXXXX); mkdir -p "$tmp/bin"
+: > "$tmp/screen.txt"
+cat > "$tmp/bin/cmux" <<'FAKE'
+#!/usr/bin/env bash
+ST="${CMUX_FAKE_STATE:?}"
+case "$1" in
+  send)
+    echo "$*" >> "$ST/send_calls"
+    m=$(printf '%s' "$*" | grep -oE '__HOTLINE_PTYREADY_[0-9]+__' | head -1)
+    if [[ -n "$m" ]]; then { echo "$m"; echo "$m"; } >> "$ST/screen.txt"; fi
+    ;;
+  read-screen) cat "$ST/screen.txt" 2>/dev/null ;;
+  *) exit 0 ;;
+esac
+FAKE
+chmod +x "$tmp/bin/cmux"
+PATH="$tmp/bin:$PATH" CMUX_FAKE_STATE="$tmp" \
+  bash "$READY" --workspace workspace:42 --timeout 0 2>"$tmp/err.txt"
+rc=$?
+if [[ $rc -eq 0 ]] && grep -aq '__HOTLINE_PTYREADY_' "$tmp/send_calls" 2>/dev/null; then
+  pass "a spent deadline still sends one probe before giving up"
+else
+  fail "a spent deadline still sends one probe before giving up" \
+       "rc=$rc sends=$(cat "$tmp/send_calls" 2>/dev/null || echo NONE) err=$(cat "$tmp/err.txt")"
+fi
+rm -rf "$tmp"
+
 # Case R2 (fresh-PTY race): the first probe's \n is swallowed (no marker echoed);
 # readiness must RE-SEND and succeed on the later attempt. The fake only echoes
 # the marker on the 2nd+ send.

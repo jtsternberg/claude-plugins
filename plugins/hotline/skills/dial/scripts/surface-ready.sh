@@ -102,7 +102,9 @@ attempt=0
 
 while :; do
   now_ts=$(date +%s)
-  if (( now_ts - start_ts >= TIMEOUT )); then
+  # attempt > 0: whole-second clock, so a start just before a second boundary
+  # can read a 1s budget as spent on the first pass. Always probe at least once.
+  if (( attempt > 0 && now_ts - start_ts >= TIMEOUT )); then
     # WHERE THE PROBE ACTUALLY WENT, measured rather than guessed. The >=2-hit
     # test below already fails safe against a substituted target — a probe sent
     # to surface X cannot round-trip on the surface Y we read — so the bug can
