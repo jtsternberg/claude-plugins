@@ -31,6 +31,17 @@ bash "$SKILL_DIR/scripts/<script-name>" [args]
 
 A bare relative path in prose (`see references/foo.md`) doesn't resolve for the model. `plugins/research-tools/skills/fetch-docs/SKILL.md` is a working example.
 
+### Load-time `!` blocks
+
+Claude Code runs a `!` block through its permission gate, and a block that fails the gate or exits non-zero replaces the whole skill with an error. `bypassPermissions` hides both. Make each block one command that `allowed-tools` covers, with the token inline and quoted, and put any logic, fallback or exit-code reporting inside the script, which exits 0:
+
+```!
+# Codex: this path resolves under Claude Code; substitute the directory containing this SKILL.md.
+bash "${CLAUDE_SKILL_DIR}/scripts/<script-name>" [args]
+```
+
+with `allowed-tools: 'Bash(bash "*/scripts/<script-name>" *)'`. The gate refuses variable assignments, `if`, subshells and `$(…)` in the block. `check-skill.sh` catches assignments; `scripts/probe-bang-blocks.sh` loads every such skill under default permissions and is the real check.
+
 ### Checks for a skill change
 
 Before committing, run `validate-dual-harness-skill` against the skill. It is explicit-only, so an agent can't invoke it: read `plugins/skill-tools/skills/validate-dual-harness-skill/SKILL.md` and follow it. Its mechanical checks are:

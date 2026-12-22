@@ -2,10 +2,24 @@
 
 These scripts are repository-level utilities, not plugin runtime dependencies.
 Run them from the repository root. The analysis scripts inspect only the
-checkout and do not contact Codex, a marketplace, or an external API. The
+checkout and do not contact Codex, a marketplace, or an external API;
+`probe-bang-blocks.sh` is the exception and runs `claude -p`. The
 standalone installer writes only to its selected skill destination.
 
 ## Scripts
+
+### `probe-bang-blocks.sh`
+
+Loads every skill that has a load-time `!` block in a fresh `claude -p` session
+under `--permission-mode default` and reports the ones Claude Code refuses. A
+refused block replaces the whole skill with an error, and `bypassPermissions`
+hides it. Each probe is one short model call on your Claude login, so it is not
+in CI; run it after changing any `!` block or `allowed-tools` line.
+
+```bash
+bash scripts/probe-bang-blocks.sh                 # every skill with a ! block
+bash scripts/probe-bang-blocks.sh plugins/gws/skills/account/SKILL.md
+```
 
 ### `inventory-codex-namespaces.mjs`
 
