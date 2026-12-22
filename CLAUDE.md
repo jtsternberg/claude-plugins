@@ -68,17 +68,17 @@ Also update `plugins/fable/README.md` and `plugins/fable/skills/fable-mode/refer
 
 ## Releasing
 
-Marketplace users install from `main`. To ship a plugin change to them, use the `publish-release` skill. Its runbook is [`docs/release.md`](docs/release.md). Bump the version once per release, when the whole change-set is ready, and not while iterating.
+Marketplace users install from `main`. To ship a plugin change to them, use the `publish-release` skill. Its runbook is [`docs/release.md`](docs/release.md). Bump the version once per release, when the whole change-set is ready. Work in progress is pushed to `main` without a bump, and it's accepted that users can receive it before the release.
 
 ## Testing
 
 ```bash
-bash tests/run-all.sh                   # every suite; takes minutes
-RUN_ALL_JOBS=1 bash tests/run-all.sh    # serial, for debugging
+bash tests/run-all.sh                   # every suite; CI runs this
+RUN_ALL_JOBS=1 bash tests/run-all.sh    # serial, for debugging the runner
 ```
 
-- **What to run:** while developing, run only the suites involved, by calling them directly (`bash <file>`, `node --test <file>`, `python3 -m unittest discover -s <dir>`). Run the full suite once, when the work is finished, if it changed anything a suite executes: scripts, tests, path tokens, `$ARGUMENTS`, hooks, or a manifest or catalog. A prose-only `SKILL.md` edit needs only the skill checks above. CI runs everything.
-- **Read the skip count, not just the exit code.** On a machine with cmux, expect 1 skip (`codex: live-plugin`, which calls the real API and needs `CODEX_LIVE=1`). In CI, expect 2 (also `cmux-cli: events-catalog`, which needs a live cmux). Investigate any others. Before gating a suite on a runtime, confirm that CI installs it: 54 tests were once skipped in every CI run while it stayed green.
+- **What to run:** only the suites that cover what you changed, called directly (`bash <file>`, `node --test <file>`, `python3 -m unittest discover -s <dir>`). Leave the full suite to CI, which runs it on every push to `main` and every PR. For a prose-only `SKILL.md` edit, run the skill checks above.
+- **Skips:** a skipped suite isn't a pass. The runner prints each skip with its reason. Before gating a suite on a runtime, confirm that CI installs it, because a suite that always skips still leaves CI green.
 - **Isolation:** a test never reads or writes the real HOME, `~/.claude*` or `~/.codex*`. `run-all.sh` enforces this, but a suite run directly gets no protection, so each harness sets its own scratch `HOME` and `CLAUDE_CONFIG_DIR`. A second account's `settings.json` can be a symlink to the main one.
 - **Stubs:** stub databases, APIs and `cmux` through `PATH`. For real beads state, use [bd-fake](https://github.com/jtsternberg/bd-fake), which CI would need an install step for. Tests must never touch a real beads database.
 - **Speed:** treat a new slow test as a defect. Put sleeps, servers, network calls and wide filesystem walks behind a stub or a fake clock. If a test has to be slow, say why in it.

@@ -1,9 +1,10 @@
 # Release repository plugins to Claude Code and Codex
 
-Plugin versions are release identifiers and Codex cache keys. Every plugin
-change must bump the version in that plugin's manifest. A Codex-visible change
-without a version bump is not acceptable: it defeats an auditable cache
-transition and relies on undocumented in-place refresh behavior.
+Plugin versions are release identifiers and Codex cache keys. Every
+release must bump the version in the manifest of each plugin it changes. A
+release that skips the bump defeats an auditable cache transition and relies on
+undocumented in-place refresh behavior. Work pushed to `main` before the release
+keeps the current version, and the release's one bump covers all of it.
 
 ## 1. Identify the published surfaces
 
@@ -50,20 +51,11 @@ catalog already serves the plugin from its Claude manifest by fallback.
 2. Run the plugin's focused tests and validators.
 3. If a skill changed, run `validate-dual-harness-skill` against it and perform
    representative Claude Code and Codex probes when behavior changed.
-4. When the change-set touches something a suite executes — scripts, tests,
-   path tokens, `$ARGUMENTS`, hooks, or a manifest or catalog beyond the version
-   bump — run the repository gate and read its summary, including skips:
-
-   ```bash
-   bash tests/run-all.sh
-   ```
-
-   A prose-only skill change stops at the focused checks in step 2; CI runs the
-   full suite on the PR.
-
-5. Before merging, seed an isolated Codex profile from the current `main`
-   release. This creates the old-version cache that the upgrade check must
-   replace:
+4. Leave the full suite to CI, which runs it on the PR or the push to `main`.
+   Confirm that it passed, and read its skips, before you refresh installs in §3.
+5. Before the version bump reaches `main`, seed an isolated Codex profile from
+   the current `main` release. This creates the old-version cache that the
+   upgrade check must replace:
 
    ```bash
    export CODEX_HOME="<SCRATCH>/codex-home"

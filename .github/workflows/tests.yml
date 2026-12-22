@@ -7,11 +7,8 @@ name: tests
 # The runner is Linux on purpose: these suites also have to keep working on the
 # Ubuntu box.
 #
-# The cmux suites do NOT skip here, contrary to what this comment said until
-# 2026-08-03 — they stub cmux via PATH and genuinely run on Linux. run-all.sh
-# still carries a skip guard for a suite that needs the real binary; nothing
-# currently trips it. So a clean run reports `skipped 0`, and any nonzero skip
-# count is worth reading rather than shrugging at.
+# Most cmux suites stub cmux via PATH and run here. One that needs the real
+# binary is skipped, and the run prints the reason for each skip.
 
 on:
   push:

@@ -58,7 +58,7 @@ Report a concrete failure whenever one of these contracts is violated:
 3. Run the repository's own dual-harness checks when they exist. In jtsternberg/claude-plugins they are:
    - `bash plugins/codex/tests/skill-paths_test.sh`
    - `node --test plugins/codex/tests/compatibility.test.mjs`
-   - `bash tests/run-all.sh`, only when the change touches scripts, tests, path tokens, invocation arguments, hooks, or a manifest or catalog.
+   - Leave the full suite, `bash tests/run-all.sh`, to CI.
    Elsewhere, look for equivalents named in `AGENTS.md`/`CLAUDE.md`, CI workflows, or `tests/`. Do not invent commands.
 4. If the edit changes paths, arguments, routing, hooks, permissions, or dynamic context, run a representative installed-plugin probe under both Claude Code and Codex. Static scans alone are insufficient.
 5. Report blockers first with file and line references, then non-blocking follow-ups, then exact test/probe evidence. If no issue remains, say which contracts were checked rather than giving a generic approval.

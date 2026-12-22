@@ -552,7 +552,7 @@ review/PR time; the `publish-release` runbook runs that scan at ship time.
 ## Process
 
 - **A suite that can skip must be satisfiable, and skip counts get read.** Owned by
-  CLAUDE.md § Testing (the gws incident) — kept here as a headline only so the
+  CLAUDE.md § Testing — kept here as a headline only so the
   preflight scans for it; the rule text lives there, not here.
 - **A refresh command that can no-op is not a version check — read the version
   back.** `claude plugin install <plugin>@<marketplace>` exits 0 with *"already

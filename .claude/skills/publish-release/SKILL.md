@@ -70,15 +70,8 @@ Follow `docs/release.md` for the full detail of each; the short form:
    actually publish. (release.md §1–2)
 3. **Validate.** If a skill changed, run `validate-dual-harness-skill` against
    it plus the focused checks, and do representative Claude Code + Codex probes
-   when behavior changed. Run the repo gate only when the change-set touches
-   something a suite executes — scripts, tests, path tokens, `$ARGUMENTS`,
-   hooks, or a manifest or catalog beyond the version bump — and read its
-   summary, not just the exit code:
-   ```bash
-   bash tests/run-all.sh
-   ```
-   A prose-only skill change stops at the focused checks; CI runs the full
-   suite on the PR. (release.md §2)
+   when behavior changed. Leave the full suite to CI, and confirm that it
+   passed before refreshing installs. (release.md §2)
 3b. **Compound.** Run the `compounding-preflight` skill over the change-set: fix
    any violations of [`docs/compounding.md`](../../../docs/compounding.md), add
    the entry the change-set taught (per the doc's write gate), and prune entries
