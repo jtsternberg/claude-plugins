@@ -83,6 +83,18 @@ Lesson holds in reverse: schema shape is not behavior — a `PostToolUse` hook C
 runs still cannot talk to the model. Consequence: a `PostToolUse` tripwire (or any hook that
 must warn the model in-turn) is Claude-only under current Codex, by limitation, not omission.
 
+## Stop: `systemMessage` reaches the user, not the model (codex-cli 0.180.0, 2026-12-23)
+
+Tested with maestro's `hooks/next-for-you.py`, installed from a local marketplace into a scratch
+`CODEX_HOME`, against a mock Responses backend.
+
+- The plugin's Stop hook ran after every reply once trusted, and not at all while trust was declined.
+  The startup review and `/hooks` both grant trust.
+- `{"systemMessage": "…"}` renders inline after the reply: `↳ Hook · <message>`. It did not start a
+  continuation, and it was absent from the next Responses request, so the model never sees it.
+- The payload's `session_id` equals `$CODEX_THREAD_ID` in the agent's shell. That variable is unset in
+  the hook's own process, so a hook reads the id from stdin.
+
 ## Probe results
 
 The initial hook config mirrored handoff's startup entry: `SessionStart`,

@@ -139,25 +139,36 @@ dependencies in the PR description, not just chat.
 
 - Report settled facts; hold variable interim state ("A thinks X but B might
   flip it") until it settles. Interim heartbeats are one line.
-- When the human has an action, end with `Next for you: <the single action>`.
-  Never a menu. Use `Next for you: nothing` only while implementation, review,
+- **Every ask is one action, never a menu, and lives in the ledger** (below).
+  Maestro's Stop hook reads the ledger and shows the top ask under every reply: `Next for you (2): <its Next: line> #<slug>`. The hook
+  owns that line, so explain a new ask once, in the reply that raises it, and
+  end without a `Next for you:` of your own. The model never sees the hook's
+  output; keeping it right means keeping the ledger right.
+- **Where the hook isn't running, end the reply with `Next for you: <the single
+  action>` yourself:** with hooks disabled, when the ledger isn't named with the
+  full session ID, or when the human says no line appears. Codex runs a plugin's
+  hook only after the human trusts it, so there, tell them once that `/hooks`
+  turns the line on, and write it yourself until they say it appears.
+- `Next for you: nothing` is always yours to write, because the hook is silent
+  when nothing is open. Use it only when no ask is open and implementation, review,
   or waiting on an armed callback that will report is active: it means you are
   still working and will relay when the human is needed. At a completed handoff,
   state the outcome, any scheduled pending job, and that you are idle and ready
   for the next instruction. A future timer can remain scheduled while you are
   otherwise idle; name it separately rather than implying current work continues.
-  Completed responses need not end with `nothing`. When the action is a decision,
-  the line carries three parts: the **answer tokens**, a
+  Completed responses need not end with `nothing`.
+- When the action is a decision, the reply that asks it, and any `Next for you:`
+  line you write, carries three parts: the **answer tokens**, a
   plain clause **naming the subject**, and the **ledger path plus its anchor as
   a separate token** (`… .md - #decide-92`) — a path fused to an anchor opens
   nothing. Answer tokens alone are the failure — `still owe "fold" or "defer"`
   means nothing to a human who left four hours ago.
-- **When `Next for you:` sends the human to a session, mark that session.**
+- **When an ask sends the human to a session, mark that session.**
   Session IDs and refs mean nothing to them, and a window › workspace › tab
   path still makes them scan for it. For a cmux session, color its workspace,
   add a `cue_pointer` pill, and flash its pane (the cmux-cli skill's "Point the
   user at a surface that already exists" recipe), then name the marker in the
-  line. Record the prior color in that session's ledger section, and unmark once
+  ask's `Next:` line. Record the prior color in that session's ledger section, and unmark once
   the human acts on it. When that session is in a different workspace from the
   human's focus, also offer `` `jump` (j) ``. A `j` reply is the human asking to
   be taken there, so run the cmux-cli skill's `focus-panel` call against the
@@ -173,7 +184,8 @@ dependencies in the PR description, not just chat.
   name the mapped action in one clause as you act on it (`k → taking all 8`).
 - **Every GitHub ref in every message is a link labeled with the full
   `owner/repo#N`** — repeat mentions, possessives (`#746's`), shorthand, status
-  lines, and `Next for you:` included; never a bare `#N` or `repo#N`. The human
+  lines, and `Next for you:` included; never a bare `#N` or `repo#N`. The ledger's
+  `Next:` line takes the full URL instead, since it is shown as plain text. The human
   reads out of order and from a phone, so each mention has to work on its own.
 - Questions get assessments, directives get execution: "how hard is X?" is
   answered, not fixed; "your call" means decide, state the reasoning briefly,
@@ -181,21 +193,28 @@ dependencies in the PR description, not just chat.
 - Never cut for brevity: what failed (actual output), what was skipped and
   why, what you're unsure of, what surprised you.
 
-### Every decision you ask for gets a ledger section first
+### Everything you ask of the human gets a ledger section first
 
-Keep `/tmp/maestro/decisions-<session-id>.md` and write a decision's section
-**before the message that asks it** — never after. The human answers hours
-later with no scrollback, so the section carries what happened, why it matters,
+Keep `/tmp/maestro/decisions-<session-id>.md`, named with the full session ID,
+and write an ask's section **before the message that asks it** — never after.
+That covers decisions (`decide-<slug>`) and actions such as approving a release
+or reviewing a PR (`act-<slug>`). Each section has a `Next:` line, the one the
+hook shows, and an `Asked:` time. **Order is priority:** the first section under
+`Open` is what the human sees, so put the most urgent ask there.
+
+The human answers hours
+later with no scrollback, so a decision's section carries what happened, why it matters,
 the options as the exact tokens to type, your recommendation, and what happens
 next either way, in plain language for someone who has never seen the repo,
 with every GitHub ref linked as above.
-When a decision resolves, its section leaves `Open` and becomes a one-line
-`Decided` entry with the date and the answer. That list is the audit trail and
+When an ask resolves, in the same turn its section leaves `Open` and becomes a
+one-line `Decided` entry with the date and the answer. Left behind, it is shown
+to the human again after every reply. The `Decided` list is the audit trail and
 the decisions half of a handoff, which **points at the ledger** instead of
 restating it.
 
 **Read `${CLAUDE_SKILL_DIR}/references/decisions-ledger.md`** before writing
-the ledger's first section and again before resolving a decision. It holds the
+the ledger's first section and again before resolving an ask. It holds the
 section template, the exact resolve procedure (what to delete, what to add,
 how to record a split or superseded decision), and worked `Next for you:`
 lines.
@@ -213,4 +232,7 @@ lines.
 | Ending with a menu of options | One action; "nothing" only for active work; completed handoffs state idle readiness |
 | `Next for you:` carrying only the answer tokens | Tokens + subject clause + ledger path, anchor separate |
 | Answer tokens with no alias | `` `ok` (k) `` — one keystroke answers |
-| Asking a decision, then writing it down later | Ledger section first, then the message |
+| Asking for something, then writing it down later | Ledger section first, then the message |
+| An action asked for in chat only ("review this when you can") | An `act-<slug>` section, or the hook never shows it |
+| Ending with `Next for you:` when the hook shows the same ask | Leave the line to the hook |
+| Leaving an answered ask in `Open` | Move it to `Decided` in the turn you act on the answer |
