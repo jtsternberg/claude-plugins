@@ -18,11 +18,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { projectsRoots, piSessionsRoot } from './transcript.mjs';
+import { projectsRoots, piSessionsRoot, titleOf } from './transcript.mjs';
 
 // Resolved per call, so it follows the caller's HOME (tests run under a sandbox one).
 const indexPath = () => path.join(os.homedir(), '.claude', '.catchup-index.json');
 const EDGE_BYTES = 32 * 1024;
+// Entries are reused until their file changes, so a change to what describeFile
+// extracts must bump this or finished sessions keep the old answer forever.
+const INDEX_VERSION = 2;
 
 function projectDirs() {
 	return projectsRoots().flatMap(root => {
@@ -113,6 +116,7 @@ export function describeFile(file) {
 		mtimeMs: st.mtimeMs, sizeBytes: st.size,
 	};
 	let lines = [];
+	let aiTitle = null;
 	try { lines = edgeLines(file, st.size); } catch { return rec; }
 	for (const line of lines) {
 		let o;
@@ -120,19 +124,23 @@ export function describeFile(file) {
 		if (!o || typeof o !== 'object') continue;
 		if (!rec.cwd && o.cwd) rec.cwd = o.cwd;
 		if (o.type === 'session_meta') { rec.cwd ||= o.payload?.cwd || null; rec.gitBranch ||= o.payload?.git?.branch || null; }
-		if (o.type === 'session_info' && o.name) rec.title = o.name;   // pi's /name
 		if (o.gitBranch) rec.gitBranch = o.gitBranch;
 		if (o.slug) rec.slug = o.slug;
-		if (o.type === 'custom-title' && o.title) rec.title = o.title;
-		if (o.type === 'ai-title' && o.title && !rec.title) rec.title = o.title;
+		// A name someone chose outranks a generated one, wherever each appears.
+		if (o.type === 'ai-title') aiTitle = titleOf(o) || aiTitle;
+		else rec.title = titleOf(o) || rec.title;
 	}
+	rec.title ||= aiTitle;
 	return rec;
 }
 
 /** Load + refresh the index. Entries are invalidated per file by mtime. */
 export function loadIndex({ refresh = true } = {}) {
 	let cache = {};
-	try { cache = JSON.parse(fs.readFileSync(indexPath(), 'utf8')).entries || {}; } catch { /* cold */ }
+	try {
+		const saved = JSON.parse(fs.readFileSync(indexPath(), 'utf8'));
+		if (saved.version === INDEX_VERSION) cache = saved.entries || {};
+	} catch { /* cold */ }
 	if (!refresh) return Object.values(cache);
 
 	const files = allSessionFiles();
@@ -147,7 +155,7 @@ export function loadIndex({ refresh = true } = {}) {
 		if (rec) { next[file] = rec; rebuilt++; }
 	}
 	try {
-		fs.writeFileSync(indexPath(), JSON.stringify({ builtAt: new Date().toISOString(), entries: next }));
+		fs.writeFileSync(indexPath(), JSON.stringify({ version: INDEX_VERSION, builtAt: new Date().toISOString(), entries: next }));
 	} catch { /* index is a cache; failure to persist is not fatal */ }
 	return Object.values(next).map(r => ({ ...r, _rebuilt: rebuilt }));
 }

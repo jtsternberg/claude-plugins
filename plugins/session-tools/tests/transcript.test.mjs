@@ -424,14 +424,15 @@ test('describeFile reads identity from head/tail without a full parse', () => {
 	fs.writeFileSync(f, [
 		J({ ...base, slug: 'my-slug', type: 'user', message: { role: 'user', content: 'hi' } }),
 		filler,
-		J({ type: 'custom-title', title: 'My Title', sessionId: 's1' }),
+		J({ type: 'custom-title', customTitle: 'My Title', sessionId: 's1' }),
+		J({ type: 'ai-title', aiTitle: 'Generated', sessionId: 's1' }),
 	].join('\n') + '\n');
 
 	const rec = describeFile(f);
 	assert.equal(rec.id, 'deadbeef-0000-0000-0000-000000000000');
 	assert.equal(rec.cwd, '/tmp/proj');
 	assert.equal(rec.slug, 'my-slug');
-	assert.equal(rec.title, 'My Title', 'title found in the tail');
+	assert.equal(rec.title, 'My Title', 'title found in the tail, over the generated one');
 	fs.rmSync(dir, { recursive: true, force: true });
 });
 

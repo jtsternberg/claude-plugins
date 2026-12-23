@@ -76,7 +76,7 @@ test('a claude.ai URL with an id shorter than 24 chars is rejected as NoMatch', 
 
 test('a bare short session_/cshk_/cse_ target falls through to slug/title', (t) => {
 	const home = sandbox(t);
-	const fa = transcript(path.join(home, '.claude'), A, [{ type: 'custom-title', title: 'session_notes' }]);
+	const fa = transcript(path.join(home, '.claude'), A, [{ type: 'custom-title', customTitle: 'session_notes' }]);
 	const r = resolve('session_notes');
 	assert.equal(r.file, fa);
 	assert.equal(r.how, 'name');
