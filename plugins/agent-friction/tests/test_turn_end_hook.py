@@ -188,6 +188,8 @@ class Push(Scratch):
         out = self.turn("x" * 700 + " " + QUESTION)
         self.assertEqual(out["decision"], "block")
         self.assertIn("reversible", out["reason"])
+        self.assertIn("If you were told to check before this step", out["reason"])
+        self.assertNotIn("That includes", out["reason"])
         self.assertNotIn("STATUS", out["reason"])
         [line] = self.log()
         self.assertEqual(set(line), {"event", "ts_et", "session_id", "cwd", "message", "ending", "hook_version"})

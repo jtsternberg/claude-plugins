@@ -31,11 +31,12 @@ MACHINE = re.compile(r"^\s*(?:<(?:task-notification|local-command|system-reminde
 # A hotline reply that ends this way has already been collected by the waiting caller.
 HANDED_BACK = re.compile(r"(?:^|\n)STATUS: (?!WORK_IN_PROGRESS\b)[A-Z][A-Z0-9_]*(?: [^\n]*)? call_id=\S+\s*$")
 REASON = ("Nobody is at the keyboard, so ending here stalls the work. Would a competent colleague ask this, "
-          "or just do it? If the step is reversible and follows from the goal you were given, decide it, say "
-          "what you decided and how to undo it in one line, and continue. That includes a reversible step "
-          "you were told to check first, since nobody can answer. If it is destructive, cannot be "
-          "undone, is visible to people outside this work, needs a credential, or is a real preference only "
-          "the human can state, end your turn again with the one question and your recommendation.")
+          "or just do it? If you were told to check before this step, end your turn again with that question: "
+          "this push is for questions nobody asked you to raise. Otherwise, if the step is reversible and "
+          "follows from the goal you were given, decide it, say what you decided and how to undo it in one "
+          "line, and continue. If it is destructive, cannot be undone, is visible to people outside this "
+          "work, needs a credential, or is a real preference only the human can state, end your turn again "
+          "with the one question and your recommendation.")
 CALLEE_REASON = " This is a hotline call: finish with your STATUS line."
 
 
