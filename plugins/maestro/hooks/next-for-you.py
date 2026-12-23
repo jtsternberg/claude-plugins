@@ -26,7 +26,12 @@ FIELD = re.compile(r"^\*\*([^*:]+)(?::\*\*|\*\*:)\s*(.*)$")
 
 def ledger_path(session):
     folder = os.environ.get("MAESTRO_LEDGER_DIR") or "/tmp/maestro"
-    for name in (session, session.split("-")[0]):
+    names = [session]
+    # Older ledgers are named with the id's first segment. In a UUIDv7 (Codex) that is a timestamp,
+    # so sessions started within a minute share it, and the file may be another session's.
+    if not re.match(r"[^-]+-[^-]+-7", session):
+        names.append(session.split("-")[0])
+    for name in names:
         path = os.path.join(folder, f"decisions-{name}.md")
         if os.path.isfile(path):
             return path
@@ -65,6 +70,10 @@ def parse(text):
                 field = None
             elif field:
                 sections[-1][field] += " " + line.strip()
+            else:
+                field = "body" if "body" not in sections[-1] else None
+                if field:
+                    sections[-1][field] = line.strip()
     return [s for s in sections if s], decided
 
 
@@ -83,14 +92,18 @@ def age(asked):
     return f" (asked {hours}h ago)" if hours < 48 else f" (asked {hours // 24}d ago)"
 
 
-def message(text):
+def message(text, path):
     sections, decided = parse(text)
     # A section left in Open after its answer was recorded would nag about a settled ask.
     waiting = [s for s in sections if s["slug"] not in decided]
     if not waiting:
         return None
     top = waiting[0]
-    ask = " ".join((top.get("next") or top["title"] or "see the ledger").split())
+    # Older ledgers have no Next: line, and some headings are only a slug.
+    first_sentence = re.split(r"(?<=[.?!])\s+(?=[A-Z])", top.get("body", ""))[0]
+    ask = " ".join((top.get("next") or top["title"] or first_sentence or f"see {path}").split())
+    # Shown as plain text, where a markdown link isn't clickable.
+    ask = re.sub(r"\[([^\]]+)\]\((\S+?)\)", r"\1 (\2)", ask)
     if len(ask) > TEXT_MAX:
         ask = ask[:TEXT_MAX - 1].rstrip() + "…"
     try:
@@ -113,7 +126,7 @@ def main():
     if not path:
         return
     with open(path, encoding="utf-8", errors="replace") as f:
-        shown = message(f.read())
+        shown = message(f.read(), path)
     if shown:
         print(json.dumps({"systemMessage": shown}))
 

@@ -27,7 +27,8 @@ One file per orchestrating session. `<session-id>` is this session's full id:
 `$CLAUDE_CODE_SESSION_ID` in Claude Code, or what the `caller-id` skill in the
 `hotline` plugin prints. The hook finds the ledger by that name, and a session
 with no such file stays silent. It also accepts a file named with only the id's
-first segment, which older ledgers use. No session id available →
+first segment, which older ledgers use, except under Codex, where sessions
+started within a minute of each other share that segment. No session id available →
 `/tmp/maestro/decisions-<YYYY-MM-DD>-<short-slug>.md`; the hook cannot find
 that one, so write `Next for you:` lines by hand.
 

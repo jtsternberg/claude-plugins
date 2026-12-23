@@ -59,6 +59,20 @@ class NextForYou(unittest.TestCase):
                     + section("act-b", "**Next:** Do b"))
         self.assertEqual(self.message(), "Next for you (2): Which exit code? #decide-exit-code")
 
+    def test_an_untitled_heading_falls_back_to_the_first_sentence(self):
+        self.ledger("### decide-92\n[acme/app#92](https://example.com/92) drops the\nold importer. It is still open.\n\n")
+        self.assertEqual(self.message(),
+                         "Next for you (1): acme/app#92 (https://example.com/92) drops the old importer. #decide-92")
+
+    def test_an_empty_section_names_the_file(self):
+        self.ledger("### decide-92\n\n")
+        self.assertEqual(self.message(),
+                         f"Next for you (1): see {self.dir}/decisions-{SESSION}.md #decide-92")
+
+    def test_markdown_links_become_plain_urls(self):
+        self.ledger(section("act-a", "**Next:** Review [acme/app#92](https://example.com/92)"))
+        self.assertEqual(self.message(), "Next for you (1): Review acme/app#92 (https://example.com/92) #act-a")
+
     def test_age_shows_only_once_the_ask_is_old(self):
         for hours, suffix in ((1, ""), (5, " (asked 5h ago)"), (75, " (asked 3d ago)"), (-5, "")):
             with self.subTest(hours=hours):
@@ -88,6 +102,14 @@ class NextForYou(unittest.TestCase):
         self.assertEqual(self.message(), "Next for you (1): Old #act-old")
         self.ledger(section("act-new", "**Next:** New"))
         self.assertEqual(self.message(), "Next for you (1): New #act-new")
+
+    def test_no_fallback_for_time_ordered_ids(self):
+        """Codex ids are UUIDv7: sessions started within a minute share a first segment."""
+        session = "01a2b3c4-1111-7222-8333-444444444444"
+        self.ledger(section("act-a", "**Next:** Do a"), name="01a2b3c4")
+        self.assertEqual(self.run_hook(session_id=session), "")
+        self.ledger(section("act-b", "**Next:** Do b"), name=session)
+        self.assertEqual(self.message(session_id=session), "Next for you (1): Do b #act-b")
 
     # Silence
 
