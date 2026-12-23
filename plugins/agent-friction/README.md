@@ -6,7 +6,8 @@ Finds the moments a user corrected, rejected, or had to repeat themselves to a C
 - `references/classify-spec.md`: how a model reads the bundles and records each correction.
 - `friction-review` skill: runs a period end to end (extract, classify, check a sample, update `series.csv`).
 - `off-track` skill: say "off track" when an agent drifted from your request. It states what was asked, what it did, which rule it leaned on and whose word that is, then does the work. Invoke with `/agent-friction:off-track` (Codex: `$agent-friction:off-track`).
-- `hooks/`: two deterministic checks that keep memory notes (`~/.claude/projects/<project>/memory/*.md`) from being saved badly or going stale. See [Memory notes](#memory-notes).
+- `hooks/`: a [correction log](#correction-log) on every prompt, and two deterministic checks that keep memory notes (`~/.claude/projects/<project>/memory/*.md`) from being saved badly or going stale. See [Memory notes](#memory-notes).
+- `eval/detector_ab.py`: compares the correction detectors on a labelled friction record.
 
 ## Data
 
@@ -19,6 +20,30 @@ Finds the moments a user corrected, rejected, or had to repeat themselves to a C
 ```bash
 python3 extract.py --start 2026-12-15 --end 2026-12-20   # US Eastern dates, --end exclusive
 ```
+
+## Correction log
+
+`hooks/correction-log.py` (UserPromptSubmit) notices when your message corrects the agent and appends one JSON line: time (US Eastern), session id, cwd, your message, the detector and its verdict, the last 600 characters of the agent's previous turn, and the plugin version. It only logs. It prints nothing to the model and never blocks a prompt.
+
+The log is `$AGENT_FRICTION_LOG`, else `${XDG_DATA_HOME:-~/.local/share}/agent-friction/corrections.jsonl`. It holds private conversation text (mode 0600, best-effort secret scrubbing). Errors go to `errors.log` beside it.
+
+**By default every message you type is sent to Claude Sonnet** in a separate `claude -p` call, under whatever account `claude` is logged in to, and it counts against that account's usage (about $3.50 of API-priced usage per 1,000 messages). Pick another detector, or turn the hook off:
+
+| Variable | Effect |
+|---|---|
+| `AGENT_FRICTION_DETECTOR` | `model:sonnet` (default), `model:haiku`, `jev`, or `text` |
+| `AGENT_FRICTION_CORRECTIONS=off` | disable the hook |
+| `AGENT_FRICTION_RESET=1` | on a `text` hit, also tell the agent to run `off-track` (off by default) |
+
+- `text`: local patterns, nothing leaves the machine. High miss rate: it found a quarter of corrections in testing.
+- `model:<name>`: a Claude model through the `claude` CLI, run detached so the prompt never waits.
+- `jev`: the `decide` CLI, detached. **With its `typesafe` backend your message goes to api.typesafe.ai**, a third party.
+
+If the CLI is missing or the call fails, the hook uses `text`. A message that looks like it holds a secret or webhook URL is only ever checked with `text`.
+
+Ignored: slash commands without arguments, task notifications, hook and system text, agent-to-agent messages, headless (`claude -p`) sessions, pastes over 4,000 characters, and Codex sessions (Codex loads the same `hooks.json`, and the hook exits there).
+
+To rerun the detector comparison on a later record, see `python3 eval/detector_ab.py --help`. Keep the output directory private.
 
 ## Memory notes
 
@@ -40,4 +65,4 @@ metadata:
 
 **Due sweep** (`hooks/memory-due-sweep.py`, SessionStart on `startup|resume`). Lists notes whose `recheck_after` (or `checked` + 30 days for a fact, or the earliest date in a temporary's `until`) is past, oldest first, in at most ten lines. Prints nothing when none are due and never fails a session start. By hand: `python3 hooks/memory-due-sweep.py --dir <memory folder> [--today YYYY-MM-DD]`.
 
-Enable by installing the plugin; its `hooks/hooks.json` registers both. These hooks are a Claude Code feature; Codex does not run them.
+Enable by installing the plugin; its `hooks/hooks.json` registers them. They are written for Claude Code.
