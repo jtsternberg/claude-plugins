@@ -7,7 +7,7 @@ later reference is to the *answer tokens* — "fold" / "defer", "now" / "after
 subject lives, so `Next for you:` stays actionable without scrollback.
 
 It holds every ask, not only decisions, because maestro's Stop hook
-(`hooks/next-for-you.py`, Claude Code only) reads it after each reply and shows
+(`hooks/next-for-you.py`) reads it after each reply and shows
 the human the first section under `Open`:
 
 ```
@@ -24,7 +24,7 @@ old. An ask that is only in chat is never shown.
 ```
 
 One file per orchestrating session. `<session-id>` is this session's full id:
-`$CLAUDE_CODE_SESSION_ID` in Claude Code, or what the `caller-id` skill in the
+`$CLAUDE_CODE_SESSION_ID` in Claude Code, `$CODEX_THREAD_ID` in Codex, or what the `caller-id` skill in the
 `hotline` plugin prints. The hook finds the ledger by that name, and a session
 with no such file stays silent. It also accepts a file named with only the id's
 first segment, which older ledgers use, except under Codex, where sessions

@@ -95,6 +95,12 @@ class NextForYou(unittest.TestCase):
                     decided="- 2026-01-02 — decide-a — Plugins: **both**; the rest moved to decide-b.\n")
         self.assertEqual(self.message(), "Next for you (1): Answer b #decide-b")
 
+    def test_a_codex_payload(self):
+        session = "01a2b3c4-1111-7222-8333-444444444444"
+        self.ledger(section("act-a", "**Next:** Do a"), name=session)
+        self.assertEqual(self.message(session_id=session, turn_id="t1", transcript_path="/x/rollout-2026.jsonl"),
+                         "Next for you (1): Do a #act-a")
+
     # Which file
 
     def test_first_segment_file_is_the_fallback(self):
@@ -124,11 +130,6 @@ class NextForYou(unittest.TestCase):
                 self.ledger(open_, decided="- 2026-01-02 — act-a — Release: **approved**.\n\n### act-z — stray\n")
                 self.assertEqual(self.run_hook(), "")
 
-    def test_codex_payloads(self):
-        self.ledger(section("act-a", "**Next:** Do a"))
-        self.assertEqual(self.run_hook(turn_id="t1"), "")
-        self.assertEqual(self.run_hook(transcript_path="/x/rollout-2026.jsonl"), "")
-
     def test_bad_input(self):
         self.ledger(section("act-a", "**Next:** Do a"))
         for stdin in ("", "not json", "[]", "{}", '{"session_id": null}', '{"session_id": "../x"}'):
@@ -139,11 +140,12 @@ class NextForYou(unittest.TestCase):
         os.mkdir(os.path.join(self.dir, f"decisions-{SESSION}.md"))
         self.assertEqual(self.run_hook(), "")
 
-    def test_a_ledger_that_never_answers_times_out(self):
+    def test_a_ledger_path_that_is_a_pipe_does_not_hang(self):
         os.mkfifo(os.path.join(self.dir, f"decisions-{SESSION}.md"))
         self.assertEqual(self.run_hook(), "")
 
     def test_stdin_that_never_closes_times_out(self):
+        # Slow on purpose: it waits out the hook's shipped 3 s limit.
         p = subprocess.Popen([sys.executable, HOOK], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, env={**os.environ, "MAESTRO_LEDGER_DIR": self.dir})
         self.addCleanup(p.stdin.close)

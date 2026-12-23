@@ -4,7 +4,8 @@
 The ledger named for the session is the on-switch, so every session without one
 stays silent. Its format is skills/conduct/references/decisions-ledger.md.
 Prints {"systemMessage": ...}, which the model never sees, or nothing. Never
-blocks, and exits 0 with no output on any error.
+blocks, and exits 0 with no output on any error. Claude Code and Codex both run
+it; Codex sets no session variable here, so the id comes from stdin.
 
 Environment:
   MAESTRO_LEDGER_DIR  folder holding decisions-<session-id>.md (default /tmp/maestro)
@@ -115,10 +116,6 @@ def message(text, path):
 
 def main():
     payload = json.load(sys.stdin)
-    # Untested under Codex, which loads the same hooks.json; its payload carries turn_id and a
-    # rollout transcript.
-    if "turn_id" in payload or os.path.basename(payload.get("transcript_path") or "").startswith("rollout-"):
-        return
     session = payload["session_id"]
     if not re.fullmatch(r"\w[\w-]*", session):
         return

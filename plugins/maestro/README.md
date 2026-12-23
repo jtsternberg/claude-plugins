@@ -41,8 +41,8 @@ Next for you (2): Approve the 2.0 release #act-approve-release (asked 5h ago)
 - **When it is silent:** in any session with no `/tmp/maestro/decisions-<session-id>.md`, and when nothing is open. Installing maestro changes nothing in sessions that aren't conducting.
 - **What it costs:** no tokens. The line goes to you and not to the model. The hook never blocks a reply, and shows nothing if it fails.
 - **Its limits:** the line is only as current as the ledger, which the agent maintains. `/tmp` is cleared on reboot, and the line goes with it.
-- **Requirements:** Python 3. Set `MAESTRO_LEDGER_DIR` in Claude Code's environment to read ledgers from another folder; the skill itself still writes to `/tmp/maestro`.
-- **Codex:** not supported yet. The hook exits without output there until it has been tested live, and the agent writes the `Next for you:` line itself.
+- **Requirements:** Python 3. Set `MAESTRO_LEDGER_DIR` in the environment you start Claude Code or Codex from to read ledgers from another folder; the skill itself still writes to `/tmp/maestro`.
+- **Codex:** works the same after you trust the hook, either in the review Codex shows at startup or with `/hooks`. Until then, the agent writes the `Next for you:` line itself.
 
 ### `patient-waiting`
 

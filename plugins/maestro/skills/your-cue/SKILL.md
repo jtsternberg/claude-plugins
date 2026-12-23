@@ -340,7 +340,7 @@ job, and that you are idle and ready for the next instruction. A future timer
 alone does not imply current work; a completed briefing need not end with `nothing`.
 
 **One `Next for you:` per reply.** When this session keeps its own decisions
-ledger with something open, maestro's Stop hook (Claude Code only) prints a
+ledger with something open, maestro's Stop hook prints a
 `Next for you (<n>):` line under the briefing. If your top cue is that same ask,
 leave the line to the hook. Otherwise title yours `Top cue across sessions:`.
 Every other briefing keeps `Next for you:`.
