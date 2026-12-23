@@ -236,9 +236,10 @@ check "a mid-turn follow-up into a detached callee refuses reuse, and says why" 
 check "…opening a fresh tab instead, which is the path that delivers the message" $? \
   "before=$ws_before after=$ws_after calls=$(cat "$t/cmux_calls" 2>/dev/null)"
 
-# Once that wait HAS finished, the same follow-up reuses. `done` is the whole
-# difference, so both arms are asserted against one fixture.
-touch "$call_dir/done"
+# Once the wait on the tab that follow-up opened HAS finished, the next one reuses
+# it. The first exchange stays unfinished: the gate must read the exchange that owns
+# the cached surface, not the one before it.
+touch "$call_dir2/done"
 ws_before=$(grep -c 'new-workspace' "$t/cmux_calls" 2>/dev/null || echo 0)
 out3=$(PATH="$t/bin:$PATH" HOME="$t/home" CMUX_FAKE_STATE="$t" \
   HOTLINE_CALLER_SESSION_ID="caller-6dbis" HOTLINE_PENDING_DIR="$t/pending" \

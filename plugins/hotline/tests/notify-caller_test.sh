@@ -131,9 +131,27 @@ notify "$t" --call-id "$NONCE" --status BLOCKED
 [[ "$(field .send)" == "true" && "$(field .call_dir)" == "$cd6" && "$(field .message)" == *"$cd6"* ]]
 check "a known call dir is named in the notice" $? "out=$NOUT"
 
+# 6b. A cached dir that belongs to a DIFFERENT exchange is not this call's: naming it
+#     sends the caller to an older report, and a waiter on it is not waiting for this
+#     answer. The notice goes out without a dir and says how to find the right one.
+t=$(new_env); agents "$t" "$LIVE"
+cd6b="$t/hotline-call-sixb"; mkdir -p "$cd6b"; echo "feedc0ffee00beef" > "$cd6b/call_id.txt"
+mkdir -p "$t/home/.agents-hotline/sessions" "$t/fake"
+jq -n --arg d "$cd6b" --arg n "$NONCE" \
+  '{connections:{"/some/target":{session_id:"s",last_call_id:$n,last_call_dir:$d}}}' \
+  > "$t/home/.agents-hotline/sessions/$CALLER.json"
+printf '#!/usr/bin/env bash\nsleep 30\n' > "$t/fake/wait-for-response.sh"
+bash "$t/fake/wait-for-response.sh" "$cd6b" & wp=$!; BG_PIDS+=("$wp")
+echo "$wp" > "$cd6b/waiter.pid"
+notify "$t" --call-id "$NONCE" --status WORK_COMPLETE
+[[ "$(field .send)" == "true" && "$(field .call_dir)" == "" && "$(field .message)" != *"$cd6b"* \
+   && "$(field .message)" == *"call_id.txt holds $NONCE"* ]]
+check "a cached dir holding another call's nonce is neither named nor checked for a waiter" $? "out=$NOUT"
+kill "$wp" 2>/dev/null; wait "$wp" 2>/dev/null
+
 # 7. …but a LIVE waiter on that call dir delivers the answer itself → no notice.
 t=$(new_env); agents "$t" "$LIVE"
-cd7="$t/call7"; mkdir -p "$cd7"
+cd7="$t/call7"; mkdir -p "$cd7"; echo "$NONCE" > "$cd7/call_id.txt"
 mkdir -p "$t/home/.agents-hotline/sessions"
 jq -n --arg d "$cd7" --arg n "$NONCE" \
   '{connections:{"/some/target":{session_id:"s",last_call_id:$n,last_call_dir:$d}}}' \
@@ -174,7 +192,7 @@ check "a missing --call-id is a usage error" $? "rc=$NRC"
 
 # 8b. The call's declared classes (status_classes.txt in its call dir) decide the class.
 t=$(new_env); agents "$t" "$LIVE"
-cd8="$t/call8"; mkdir -p "$cd8"; printf 'NEEDS_OVERSEER=blocked\n' > "$cd8/status_classes.txt"
+cd8="$t/call8"; mkdir -p "$cd8"; echo "$NONCE" > "$cd8/call_id.txt"; printf 'NEEDS_OVERSEER=blocked\n' > "$cd8/status_classes.txt"
 mkdir -p "$t/home/.agents-hotline/sessions"
 jq -n --arg d "$cd8" --arg n "$NONCE" \
   '{connections:{"/some/target":{session_id:"s",last_call_id:$n,last_call_dir:$d}}}' \
@@ -224,7 +242,7 @@ check "the documented notify command matches the skill's allowed-tools rule" $? 
 # 11. A recycled pid: waiter.pid names a live wait-for-response.sh, but one waiting
 #     on a DIFFERENT call → not a waiter on this call, so the notice still goes out.
 t=$(new_env); agents "$t" "$LIVE"
-cd10="$t/hotline-call-ten"; mkdir -p "$cd10"
+cd10="$t/hotline-call-ten"; mkdir -p "$cd10"; echo "$NONCE" > "$cd10/call_id.txt"
 mkdir -p "$t/home/.agents-hotline/sessions"
 jq -n --arg d "$cd10" --arg n "$NONCE" \
   '{connections:{"/some/target":{session_id:"s",last_call_id:$n,last_call_dir:$d}}}' \
@@ -238,7 +256,7 @@ check "a waiter on another call (recycled pid) does not suppress the notice" $? 
 kill "$wp" 2>/dev/null; wait "$wp" 2>/dev/null
 # …and the real shape of a waiter on THIS call — relative path, trailing slash — still counts.
 t=$(new_env); agents "$t" "$LIVE"
-cd10b="$t/hotline-call-tenb"; mkdir -p "$cd10b"
+cd10b="$t/hotline-call-tenb"; mkdir -p "$cd10b"; echo "$NONCE" > "$cd10b/call_id.txt"
 mkdir -p "$t/home/.agents-hotline/sessions"
 jq -n --arg d "$cd10b" --arg n "$NONCE" \
   '{connections:{"/some/target":{session_id:"s",last_call_id:$n,last_call_dir:$d}}}' \

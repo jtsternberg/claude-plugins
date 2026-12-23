@@ -32,7 +32,8 @@
 # Decisions, in order:
 #   1. A live waiter on this call (call_dir/waiter.pid running wait-for-response.sh
 #      with this call dir among its args) delivers the answer itself, so a notice would only duplicate it. The call
-#      dir comes from the caller's own session cache, matched on last_call_id; an
+#      dir comes from the caller's own session cache, matched on last_call_id, and
+#      counts only if its call_id.txt holds this nonce; an
 #      older exchange's nonce is no longer there, which only means the notice goes
 #      out without a call dir.
 #   2. The caller must be a live session in `claude agents --json` (the documented
@@ -91,6 +92,10 @@ if [[ -f "$CACHE_FILE" ]]; then
   CALL_DIR=$(jq -r --arg n "$CALL_ID" \
     '[.connections // {} | .[] | select(.last_call_id == $n) | .last_call_dir // empty] | first // empty' \
     "$CACHE_FILE" 2>/dev/null) || CALL_DIR=""
+  # A dir from another exchange would name an older report as this call's answer.
+  if [[ -n "$CALL_DIR" && "$(tr -d '[:space:]' < "$CALL_DIR/call_id.txt" 2>/dev/null)" != "$CALL_ID" ]]; then
+    CALL_DIR=""
+  fi
 fi
 if [[ -n "$CALL_DIR" && -s "$CALL_DIR/waiter.pid" ]]; then
   WPID=$(tr -dc '0-9' < "$CALL_DIR/waiter.pid")

@@ -366,6 +366,16 @@ target_real=$(cd "$t/target" && pwd -P)
 check "conference first contact records surface_ref for the next turn" $? \
   "$(cat "$t/home/.agents-hotline/sessions/caller-8888.json" 2>/dev/null)"
 
+# cmux-call.sh mints the conference call dir, so the pair holds only if it reports it.
+conf_dir=$(jq -r --arg t "$target_real" '.connections[$t].last_call_dir // empty' \
+  "$t/home/.agents-hotline/sessions/caller-8888.json" 2>/dev/null)
+[[ -n "$conf_dir" ]] && note_leak "$conf_dir"
+[[ -n "$conf_dir" && "$(cat "$conf_dir/call_id.txt" 2>/dev/null)" == "$(jq -r .call_id <<<"$out")" \
+   && "$(jq -r --arg t "$target_real" '.connections[$t].last_call_id' \
+      "$t/home/.agents-hotline/sessions/caller-8888.json")" == "$(jq -r .call_id <<<"$out")" ]]
+check "conference first contact records its call dir with its nonce" $? \
+  "$(cat "$t/home/.agents-hotline/sessions/caller-8888.json" 2>/dev/null)"
+
 # ===========================================================================
 # 8. Errors carry stage / detail / recovery.
 # ===========================================================================
@@ -540,7 +550,9 @@ make_cmux "$t/bin"; make_side_opener "$t/side.sh"
 printf 'Request interrupted by user\nWhat should Claude do instead?\nClaude Code v2.1.221\n\xe2\x9d\xaf\xc2\xa0\n' > "$t/screen.txt"
 HOME="$t/home" bash "$HOTLINE_DIR/skills/dial/scripts/session-cache.sh" set "$t/target" \
   --caller-session "caller-conf2" --session "c2c2c2c2-c2c2-42c2-82c2-c2c2c2c2c2c2" \
-  --mode conference_call --surface "SURFACE-UUID-OLD"
+  --mode conference_call --surface "SURFACE-UUID-OLD" --call-id 0123456789abcdef --call-dir "$t/hotline-call-prev"
+mkdir -p "$t/hotline-call-prev"
+echo 0123456789abcdef > "$t/hotline-call-prev/call_id.txt"; touch "$t/hotline-call-prev/done"
 out=$(PATH="$t/bin:$PATH" HOME="$t/home" CMUX_FAKE_STATE="$t" \
   HOTLINE_CALLER_SESSION_ID="caller-conf2" \
   HOTLINE_OPEN_SIDE_SURFACE="$t/side.sh" HOTLINE_PENDING_DIR="$t/pending" \
@@ -563,6 +575,15 @@ check "the conference fresh-surface path still bumps the cache" $? \
 [[ "$(jq -r --arg t "$target_real" '.connections[$t].surface_ref' \
       "$t/home/.agents-hotline/sessions/caller-conf2.json" 2>/dev/null)" == "SURFACE-UUID-777" ]]
 check "the conference fresh-surface path self-heals surface_ref" $? \
+  "$(cat "$t/home/.agents-hotline/sessions/caller-conf2.json" 2>/dev/null)"
+
+conf_dir=$(jq -r --arg t "$target_real" '.connections[$t].last_call_dir // empty' \
+  "$t/home/.agents-hotline/sessions/caller-conf2.json" 2>/dev/null)
+[[ -n "$conf_dir" ]] && note_leak "$conf_dir"
+[[ -n "$conf_dir" && "$(cat "$conf_dir/call_id.txt" 2>/dev/null)" == "$(jq -r .call_id <<<"$out")" \
+   && "$(jq -r --arg t "$target_real" '.connections[$t].last_call_id' \
+      "$t/home/.agents-hotline/sessions/caller-conf2.json")" == "$(jq -r .call_id <<<"$out")" ]]
+check "the conference fresh-surface path moves the nonce and call dir together" $? \
   "$(cat "$t/home/.agents-hotline/sessions/caller-conf2.json" 2>/dev/null)"
 
 # ===========================================================================

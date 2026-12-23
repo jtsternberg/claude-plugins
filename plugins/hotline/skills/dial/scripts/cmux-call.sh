@@ -28,7 +28,7 @@
 #                [--first-contact]
 #
 # Outputs: {"workspace_ref"|"surface_ref", "surface_id", "placement", "cwd",
-#           "session_id", "call_id"}
+#           "session_id", "call_id", "call_dir"}   (call_dir null without a prompt)
 #   # → {"error": "...", "undelivered": true}  the REPL is up but the prompt
 #   #   never landed; .prompt_file still holds it.
 # =============================================================================
@@ -353,6 +353,7 @@ fi
 # It used to be a bare /tmp/hotline-conf-prompt-* file: nothing GC'd it, no
 # recovery tooling knew to look for it, and error-recovery.md had to carry a
 # conference-only exception to describe it.
+CALL_DIR=""
 if [[ -n "$PROMPT" ]]; then
   # HOTLINE_CALL_HOME overrides the base dir (default /tmp) so test suites can own
   # and wipe every call dir instead of littering /tmp (claude-plugins-cjgn).
@@ -426,8 +427,10 @@ WS_OUT=""; SURF_OUT=""
 if [[ "$PLACE_KIND" == "surface" ]]; then SURF_OUT="$PLACE_REF"; else WS_OUT="$PLACE_REF"; fi
 jq -n --arg ws "$WS_OUT" --arg surf "$SURF_OUT" --arg surf_id "$PLACE_ID" --arg cwd "$CWD" \
   --arg sid "${SESSION_ID_PRESET:-new}" --arg kind "$PLACE_KIND" --arg cid "$CALL_ID" \
+  --arg dir "$CALL_DIR" \
   '{workspace_ref: (if $ws == "" then null else $ws end),
     surface_ref:   (if $surf == "" then null else $surf end),
     surface_id:    (if $surf_id == "" then null else $surf_id end),
     placement: $kind, cwd: $cwd, session_id: $sid, call_id: $cid,
+    call_dir:      (if $dir == "" then null else $dir end),
     message: "CMUX \($kind) opened with Claude session"}'

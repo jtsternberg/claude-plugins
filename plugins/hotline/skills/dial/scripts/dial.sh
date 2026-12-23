@@ -2168,6 +2168,9 @@ if [[ "$MODE_TAG" == "conference_call" && "$TRANSPORT" == "cmux" ]]; then
     # superseded-surface cleanup requires before it will close anything.
     CALL_ID_OUT=$(jq -r '.call_id // empty' <<<"$CONF" 2>/dev/null)
     [[ "$CALL_ID_OUT" == "null" ]] && CALL_ID_OUT=""
+    # cmux-call.sh mints this dir, so it is read back here. Cached beside the nonce,
+    # never emitted: a conference has nothing to poll.
+    CONF_CALL_DIR=$(jq -r '.call_dir // empty' <<<"$CONF" 2>/dev/null)
     PLACEMENT_EFFECTIVE=$(jq -r '.placement // empty' <<<"$CONF")
     [[ "$PLACEMENT_EFFECTIVE" == "workspace" ]] && PLACEMENT_EFFECTIVE="detached"
     [[ "$PLACEMENT_EFFECTIVE" == "surface" ]] && PLACEMENT_EFFECTIVE="$PLACEMENT"
@@ -2184,7 +2187,8 @@ if [[ "$MODE_TAG" == "conference_call" && "$TRANSPORT" == "cmux" ]]; then
       bash "$DIAL_SCRIPTS/session-cache.sh" set "$TARGET_PATH" \
         --caller-session "$MY_SESSION_ID" --session "$REMOTE_SESSION_ID" \
         --mode "$MODE_TAG" ${SURFACE_REF:+--surface "$SURFACE_REF"} \
-        ${CALL_ID_OUT:+--call-id "$CALL_ID_OUT"} >/dev/null 2>&1
+        ${CALL_ID_OUT:+--call-id "$CALL_ID_OUT"} \
+        ${CONF_CALL_DIR:+--call-dir "$CONF_CALL_DIR"} >/dev/null 2>&1
     else
       # Same clear-vs-leave-untouched distinction as step 6 below: a conference
       # follow-up that produced no surface must not keep pointing at the old one.
@@ -2195,6 +2199,7 @@ if [[ "$MODE_TAG" == "conference_call" && "$TRANSPORT" == "cmux" ]]; then
         CONF_CACHE+=(--clear-surface)
       fi
       [[ -n "$CALL_ID_OUT" ]] && CONF_CACHE+=(--call-id "$CALL_ID_OUT")
+      [[ -n "$CONF_CALL_DIR" ]] && CONF_CACHE+=(--call-dir "$CONF_CALL_DIR")
       $SIDE_FOLLOWUP || bash "$DIAL_SCRIPTS/session-cache.sh" update "$TARGET_PATH" \
         "${CONF_CACHE[@]}" >/dev/null 2>&1
     fi
@@ -2404,6 +2409,9 @@ if ! $FIRST_CONTACT; then
     CACHE_ARGS+=(--clear-surface)
   fi
   [[ -n "$CALL_ID_OUT" ]] && CACHE_ARGS+=(--call-id "$CALL_ID_OUT")
+  # Moves with the nonce: notify-caller.sh finds the entry by last_call_id and names
+  # its last_call_dir, and the next follow-up reads the dir as the previous exchange.
+  CACHE_ARGS+=(--call-dir "$CALL_DIR")
   # A follow-up that landed on a DIFFERENT callee session must re-key the cache, or
   # the next follow-up resumes a session id nothing is listening on and every answer
   # is read from a transcript that stops growing. Only a herdr reuse→fresh fallback

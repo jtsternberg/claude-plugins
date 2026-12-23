@@ -189,7 +189,9 @@ printf 'Request interrupted by user\nWhat should Claude do instead?\nClaude Code
   > "$t/screen.txt"
 HOME="$t/home" bash "$HOTLINE_DIR/skills/dial/scripts/session-cache.sh" set "$t/target" \
   --caller-session "caller-6666" --session "66666666-6666-4666-8666-666666666666" \
-  --mode work_order --surface "SURFACE-UUID-OLD"
+  --mode work_order --surface "SURFACE-UUID-OLD" --call-id 0123456789abcdef --call-dir "$t/hotline-call-prev"
+mkdir -p "$t/hotline-call-prev"
+echo 0123456789abcdef > "$t/hotline-call-prev/call_id.txt"; touch "$t/hotline-call-prev/done"
 out=$(PATH="$t/bin:$PATH" HOME="$t/home" CMUX_FAKE_STATE="$t" \
   HOTLINE_CALLER_SESSION_ID="caller-6666" \
   HOTLINE_OPEN_SIDE_SURFACE="$t/side.sh" HOTLINE_PENDING_DIR="$t/pending" \
@@ -233,6 +235,15 @@ target_real=$(cd "$t/target" && pwd -P)
       "$t/home/.agents-hotline/sessions/caller-6666.json" 2>/dev/null)" == "SURFACE-UUID-777" ]]
 check "the cache is self-healed to the new surface for the next follow-up" $? \
   "$(cat "$t/home/.agents-hotline/sessions/caller-6666.json" 2>/dev/null)"
+
+# The nonce and the call dir describe ONE exchange. notify-caller.sh matches on the
+# first and names the second, so a pair split across two calls sends the caller to
+# the previous call's report.
+jq -e --arg t "$target_real" --arg id "$(jq -r .call_id <<<"$out")" --arg d "$call_dir" \
+  '.connections[$t] | .last_call_id == $id and .last_call_dir == $d' \
+  "$t/home/.agents-hotline/sessions/caller-6666.json" >/dev/null 2>&1
+check "a reopened surface moves last_call_id and last_call_dir together" $? \
+  "call_dir=$call_dir cache=$(cat "$t/home/.agents-hotline/sessions/caller-6666.json" 2>/dev/null)"
 
 # A multi-line follow-up REUSES the live surface (claude-plugins-i8fb). It used
 # to skip reuse outright, which is what stacked a new pane on every substantive
