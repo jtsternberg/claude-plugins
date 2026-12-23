@@ -8,7 +8,7 @@ that needs the network or a model runs in a detached copy of this script
 Environment:
   AGENT_FRICTION_CORRECTIONS=off  disable
   AGENT_FRICTION_DETECTOR         text (default) | model:<name> | jev
-  AGENT_FRICTION_LOG              log file (default $XDG_DATA_HOME/agent-friction/corrections.jsonl)
+  AGENT_FRICTION_LOG              its folder holds corrections-YYYY-MM.jsonl (see logstore.py)
   AGENT_FRICTION_RESET=1          on a text-detector hit, tell the agent to run off-track
 """
 import json
@@ -22,42 +22,17 @@ HOOKS = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HOOKS)
 sys.path[:0] = [HOOKS, PLUGIN]
 
+import logstore  # noqa: E402
+from logstore import log_error  # noqa: E402
+
 DEFAULT_DETECTOR = "text"
 OFF = ("off", "0", "false", "no")
-ERR_MAX = 64 * 1024
 TAIL_BYTES = 1024 * 1024
 PREVIOUS_MAX = 600
 WEBHOOK = re.compile(r"https?://\S*(?:hooks\.slack\.com|/webhooks?/|hooks\.zapier\.com)\S*", re.I)
 MACHINE_TAGS = re.compile(r"^\s*<(?:agent-message|teammate-message|cross-session-message)\b")
 RESET_LINE = ("agent-friction: the user's message reads as a correction. Run the off-track skill "
               "before you continue.")
-
-
-def log_path():
-    explicit = os.environ.get("AGENT_FRICTION_LOG")
-    if explicit:
-        return os.path.abspath(os.path.expanduser(explicit))
-    base = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
-    return os.path.join(base, "agent-friction", "corrections.jsonl")
-
-
-def append(path, text):
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    try:
-        os.write(fd, text.encode("utf-8", "replace"))
-    finally:
-        os.close(fd)
-
-
-def log_error(where, err):
-    try:
-        path = os.path.join(os.path.dirname(log_path()), "errors.log")
-        if os.path.exists(path) and os.path.getsize(path) > ERR_MAX:
-            os.replace(path, path + ".1")
-        append(path, f"{time.strftime('%Y-%m-%d %H:%M:%S %Z')} {where}: {type(err).__name__}: {str(err)[:300]}\n")
-    except Exception:
-        pass
 
 
 def human_message(payload):
@@ -132,11 +107,8 @@ def version():
 
 
 def record(job, verdict):
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-
     line = {
-        "ts_et": datetime.fromtimestamp(job["at"], ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M:%S %Z"),
+        "ts_et": logstore.stamp(job["at"]),
         "session_id": job["session_id"],
         "cwd": job["cwd"],
         "message": scrubbed(job["message"]),
@@ -146,7 +118,8 @@ def record(job, verdict):
         "previous_assistant": scrubbed(previous_assistant(job["transcript_path"], job["transcript_size"])),
         "hook_version": version(),
     }
-    append(log_path(), json.dumps(line, ensure_ascii=False) + "\n")
+    logstore.migrate()
+    logstore.append(logstore.monthly_path("corrections", job["at"]), json.dumps(line, ensure_ascii=False) + "\n")
 
 
 def detect(job, name):
@@ -184,6 +157,7 @@ def main():
         run_job(json.load(sys.stdin), sys.argv[2])
         return
     payload = json.load(sys.stdin)
+    logstore.migrate()
     message = human_message(payload)
     if message is None:
         return

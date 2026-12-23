@@ -2,6 +2,7 @@
 
 Every run uses a scratch HOME and a PATH holding only stub `decide` / `claude`.
 """
+import glob
 import json
 import os
 import stat
@@ -73,14 +74,18 @@ class Scratch(unittest.TestCase):
         self.assertEqual(r.stderr, "")
         return r.stdout
 
+    def logs(self):
+        return glob.glob(os.path.join(os.path.dirname(self.log), "corrections-*.jsonl"))
+
     def lines(self, wait=False):
         deadline = time.time() + (10 if wait else 0)
-        while wait and not os.path.exists(self.log) and time.time() < deadline:
+        while wait and not self.logs() and time.time() < deadline:
             time.sleep(0.02)
-        if not os.path.exists(self.log):
-            return []
-        with open(self.log) as f:
-            return [json.loads(l) for l in f]
+        out = []
+        for path in sorted(self.logs()):
+            with open(path) as f:
+                out += [json.loads(l) for l in f]
+        return out
 
 
 class HumanFilter(Scratch):
@@ -131,7 +136,7 @@ class LogLine(Scratch):
         del self.env["AGENT_FRICTION_LOG"]
         self.env["XDG_DATA_HOME"] = os.path.join(self.tmp.name, "xdg")
         self.run_hook(HIT)
-        self.assertTrue(os.path.exists(os.path.join(self.env["XDG_DATA_HOME"], "agent-friction", "corrections.jsonl")))
+        self.assertEqual(len(glob.glob(os.path.join(self.env["XDG_DATA_HOME"], "agent-friction", "corrections-????-??.jsonl"))), 1)
 
     def test_secret_is_scrubbed(self):
         self.run_hook(HIT + " password=hunter2hunter2")
