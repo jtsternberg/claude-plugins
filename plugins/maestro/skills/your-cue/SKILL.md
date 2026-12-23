@@ -339,6 +339,12 @@ still active. When the work is finished, state the outcome, any scheduled pendin
 job, and that you are idle and ready for the next instruction. A future timer
 alone does not imply current work; a completed briefing need not end with `nothing`.
 
+**One `Next for you:` per reply.** When this session keeps its own decisions
+ledger with something open, maestro's Stop hook (Claude Code only) prints a
+`Next for you (<n>):` line under the briefing. If your top cue is that same ask,
+leave the line to the hook. Otherwise title yours `Top cue across sessions:`.
+Every other briefing keeps `Next for you:`.
+
 **A cue to answer or clarify carries its subject.** A briefing is read hours
 after the question was asked, so the answer tokens alone (`answer "fold" or
 "defer"`) name nothing the human can act on. Add a clause naming what the
@@ -348,7 +354,8 @@ skill), its path followed by the anchor as a separate token
 (`… .md - #decide-92`), because a path fused to an anchor opens nothing — both
 found by reading the ledger, never invented. Relay each answer token with the
 one-letter alias the orchestrator gave it (`"fold" (F)`), since that letter is
-what the orchestrator will accept as the answer.
+what the orchestrator will accept as the answer. The first section under the
+ledger's `Open` is that session's top ask, and its `Next:` line states it.
 
 ### Burial cues
 

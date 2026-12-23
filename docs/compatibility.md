@@ -145,7 +145,7 @@ state, or user configuration. Those constraints are noted in the last column.
 | [hotline](../plugins/hotline) | Available | Available | Codex can place calls; the current launch transport starts Claude Code receivers. `cmux` is optional/preferred on macOS; calls need reachable local workspaces and a working Claude launcher. |
 | [localwp-shell](../plugins/localwp-shell) | Available | Available | macOS only; requires LocalWP and its local shell tooling. |
 | [mac-caffeinate](../plugins/mac-caffeinate) | Available | Available | macOS only; uses the system `caffeinate` utility. |
-| [maestro](../plugins/maestro) | Available | Available | Orchestration and waiting stances; binds to `hotline` and `cmux-cli` when installed, otherwise falls back to subagents. |
+| [maestro](../plugins/maestro) | Available | Available | Orchestration and waiting stances; binds to `hotline` and `cmux-cli` when installed, otherwise falls back to subagents. The hook that shows your top open ask is Claude Code only. |
 | [obsidian-cli](../plugins/obsidian-cli) | Available | Available | Requires Obsidian CLI v1.12+ and a local vault. |
 | [paperclip](../plugins/paperclip) | Available | Available | Requires a locally running Paperclip instance and CLI. |
 | [address-pr-comments](../plugins/pr-workflow/address-pr-comments) | Available | Available | Requires an open PR and GitHub CLI authentication. |
