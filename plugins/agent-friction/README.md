@@ -6,7 +6,7 @@ Finds the moments a user corrected, rejected, or had to repeat themselves to a C
 - `references/classify-spec.md`: how a model reads the bundles and records each correction.
 - `friction-review` skill: runs a period end to end (extract, classify, check a sample, update `series.csv`).
 - `off-track` skill: say "off track" when an agent drifted from your request. It states what was asked, what it did, which rule it leaned on and whose word that is, then does the work. Invoke with `/agent-friction:off-track` (Codex: `$agent-friction:off-track`).
-- `hooks/`: a [correction log](#correction-log) on every prompt, and two deterministic checks that keep memory notes (`~/.claude/projects/<project>/memory/*.md`) from being saved badly or going stale. See [Memory notes](#memory-notes).
+- `hooks/`: a [correction log](#correction-log) on every prompt, a [turn-end push](#turn-end-push) for unattended sessions, and two deterministic checks that keep memory notes (`~/.claude/projects/<project>/memory/*.md`) from being saved badly or going stale. See [Memory notes](#memory-notes).
 - `eval/detector_ab.py`: compares the correction detectors on a labelled friction record.
 
 ## Data
@@ -25,7 +25,7 @@ python3 extract.py --start 2026-12-15 --end 2026-12-20   # US Eastern dates, --e
 
 `hooks/correction-log.py` (UserPromptSubmit) notices when your message corrects the agent and appends one JSON line: time (US Eastern), session id, cwd, your message, the detector and its verdict, the last 600 characters of the agent's previous turn, and the plugin version. It only logs. It prints nothing to the model and never blocks a prompt.
 
-The log is `$AGENT_FRICTION_LOG`, else `${XDG_DATA_HOME:-~/.local/share}/agent-friction/corrections.jsonl`. It holds private conversation text (mode 0600, best-effort secret scrubbing). Errors go to `errors.log` beside it.
+The line goes to `corrections-YYYY-MM.jsonl` (see [Live logs](#live-logs)).
 
 By default the hook uses `text`, local patterns: no network, no cost. Pick another detector, or turn the hook off:
 
@@ -42,6 +42,20 @@ If the CLI is missing or the call fails, the hook uses `text`. A message that lo
 Ignored: slash commands without arguments, task notifications, hook and system text, agent-to-agent messages, headless (`claude -p`) sessions, pastes over 4,000 characters, and Codex sessions (Codex loads the same `hooks.json`, and the hook exits there).
 
 To rerun the detector comparison on a later record, see `python3 eval/detector_ab.py --help`. Keep the output directory private.
+
+## Turn-end push
+
+`hooks/turn-end.py` (Stop) acts only in unattended sessions: `AGENT_FRICTION_UNATTENDED=1`, or a session whose latest prompt is a hotline dial (read from the transcript, so no setup is needed; once a person types into the pane it counts as attended). When the last message ends on a question, a menu, an offer or a wait for a human, it blocks the stop once and tells the agent to decide reversible steps itself and to come back only for destructive, outward-facing, credential or preference calls. Local patterns only, no model call.
+
+It pushes at most once per turn and five times per session, and fails open. A hotline reply that ends on `STATUS: … call_id=…` is left alone: the caller has already collected it, so anything done afterwards would not reach them. `AGENT_FRICTION_TURN_END=off` disables it. Codex sessions are ignored.
+
+A pipeline sets `AGENT_FRICTION_UNATTENDED=1` on the sessions it launches; through hotline, `HOTLINE_CALLEE_ENV="AGENT_FRICTION_UNATTENDED=1"`.
+
+## Live logs
+
+`corrections-YYYY-MM.jsonl` and `turn-ends-YYYY-MM.jsonl` (US Eastern month) sit in the folder of `$AGENT_FRICTION_LOG`, else `${XDG_DATA_HOME:-~/.local/share}/agent-friction/`, beside `errors.log`. A single `corrections.jsonl` found there is moved into the month of its first line. **They hold your own messages and your agents' replies and stay on your machine** (mode 0600, best-effort secret scrubbing).
+
+A correction line is about 1 KB (up to about 5 KB for a long message), so 20 a day is roughly 8 MB a year; nothing deletes them. The `friction-review` skill reads the period's lines.
 
 ## Memory notes
 

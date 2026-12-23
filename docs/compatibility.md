@@ -126,7 +126,7 @@ state, or user configuration. Those constraints are noted in the last column.
 | --- | --- | --- | --- |
 | [agentmail](../plugins/agentmail) | Available | Available | Requires the `agentmail` CLI and an `AGENTMAIL_API_KEY`. |
 | [beads-workflow](../plugins/beads-workflow) | Available | Available | Both workflows support [standalone skill installation](codex/standalone-skills.md); requires the `bd` CLI for Beads work. |
-| [agent-friction](../plugins/agent-friction) | Available | Available | Requires `python3`; reads local Claude Code and Codex transcripts. The correction-log hook is Claude Code only. |
+| [agent-friction](../plugins/agent-friction) | Available | Available | Requires `python3`; reads local Claude Code and Codex transcripts. The correction-log and turn-end hooks are Claude Code only. |
 | [bible](../plugins/bible) | Available | Available | Requires the configured Bible API access. |
 | [cmux-cli](../plugins/cmux-cli) | Available | Available | macOS only; requires cmux.app and its `cmux` executable. |
 | [codex](../plugins/codex) | Not offered | Available | Codex-native model-stance and delegation skills. |
