@@ -74,7 +74,7 @@ function renderBeads(beadIds, resolved) {
 }
 
 /** Compressed pre-window timeline: one line per user turn + a tool histogram. */
-function renderTimeline(older, maxPrompts = 25) {
+function renderTimeline(older, maxPrompts = 25, scope = '') {
 	if (!older.length) return null;
 	let out = [];
 	const toolTally = new Map();
@@ -100,7 +100,7 @@ function renderTimeline(older, maxPrompts = 25) {
 	const span = [older[0]?.ts, older[older.length - 1]?.ts]
 		.filter(Boolean).map(t => t.slice(0, 16).replace('T', ' '));
 	const parts = [];
-	parts.push(`_${older.length} earlier turns${span.length === 2 ? `, ${span[0]} → ${span[1]}` : ''}._`);
+	parts.push(`_${older.length} earlier turns${scope}${span.length === 2 ? `, ${span[0]} → ${span[1]}` : ''}._`);
 	if (out.length) parts.push(`Your prompts in that stretch:\n${out.join('\n')}`);
 	if (tools) parts.push(`Tool activity: ${tools}`);
 	return parts.join('\n\n');
@@ -176,6 +176,10 @@ export function formatDigest(data, opts = {}) {
 	// pi keeps a summary of each branch it left; the active branch is all that is read,
 	// so these are the only trace of the abandoned paths.
 	const branches = entries.filter(e => e.kind === 'branch');
+	// Set when the reader stopped before the start of the file: every count and list
+	// below then covers only that part, and says so where it is printed.
+	const partial = meta.partialRead;
+	const scope = partial ? ' in the part read' : '';
 
 	const build = (win, truncAt, timelinePrompts, compactionCap) => {
 		const recent = convo.slice(-win);
@@ -189,7 +193,10 @@ export function formatDigest(data, opts = {}) {
 		L.push(`- **cwd** \`${meta.cwd || '(unknown)'}\`${meta.gitBranch ? ` · branch \`${meta.gitBranch}\`` : ''}`);
 		L.push(`- **last activity** ${humanIdle(meta.idleMs)} (${meta.liveness})${meta.startedAt ? ` · started ${meta.startedAt.slice(0, 16).replace('T', ' ')}` : ''}`);
 		const yours = convo.filter(e => e.role === 'user').length;
-		L.push(`- **size** ${convo.length} turns (${yours} from you) · transcript ${fmtBytes(meta.sizeBytes)}`);
+		L.push(`- **size** ${convo.length} turns (${yours} from you)${scope} · transcript ${fmtBytes(meta.sizeBytes)}`);
+		if (partial) {
+			L.push(`- **partial read** only the last ${fmtBytes(partial.bytesRead)}${partial.since ? `, since ${partial.since.slice(0, 16).replace('T', ' ')}` : ''}. Turns, todos, beads, files, commands, skills and errors from before that are not counted or listed here${signals.compaction ? '' : ', and no compaction summary was found in it'}. \`--format json\` reads the whole session.`);
+		}
 		if (meta.harness === 'codex') L.push('- **Codex limitation** tool calls and outputs are omitted; tail status may be incomplete.');
 		if (meta.version) L.push(`- **claude-code** ${meta.version}`);
 		L.push('');
@@ -208,25 +215,25 @@ export function formatDigest(data, opts = {}) {
 		L.push('');
 
 		const todos = renderTodos(signals.todos);
-		if (todos) { L.push('## Todo state (last TodoWrite)'); L.push(todos); L.push(''); }
+		if (todos) { L.push(`## Todo state (last TodoWrite${scope})`); L.push(todos); L.push(''); }
 
 		const beads = renderBeads(signals.beadIds, resolvedBeads);
-		if (beads) { L.push('## Beads referenced'); L.push(beads); L.push(''); }
+		if (beads) { L.push(`## Beads referenced${scope}`); L.push(beads); L.push(''); }
 
 		if (signals.files.length) {
-			L.push(`## Files touched (${signals.files.length})`);
+			L.push(`## Files touched (${signals.files.length}${scope})`);
 			L.push(signals.files.slice(0, 30).map(f => `- \`${f}\``).join('\n'));
 			if (signals.files.length > 30) L.push(`- _…and ${signals.files.length - 30} more_`);
 			L.push('');
 		}
 
 		if (signals.notableCommands.length) {
-			L.push('## Notable commands');
+			L.push(`## Notable commands${scope}`);
 			L.push(signals.notableCommands.slice(0, 15).map(c => `- \`${c}\``).join('\n'));
 			L.push('');
 		}
 
-		if (signals.skills.length) { L.push(`## Skills invoked`); L.push(signals.skills.map(s => `- \`${s}\``).join('\n')); L.push(''); }
+		if (signals.skills.length) { L.push(`## Skills invoked${scope}`); L.push(signals.skills.map(s => `- \`${s}\``).join('\n')); L.push(''); }
 
 		if (signals.subagents.length) {
 			L.push(`## Subagents dispatched (${signals.subagents.length})`);
@@ -235,7 +242,7 @@ export function formatDigest(data, opts = {}) {
 		}
 
 		if (signals.errorCount) {
-			L.push(`## Errors (${signals.errorCount} total, last ${signals.errors.length})`);
+			L.push(`## Errors (${signals.errorCount} ${partial ? 'in the part read' : 'total'}, last ${signals.errors.length})`);
 			L.push(signals.errors.map(e => `- ${oneLine(e, 200)}`).join('\n'));
 			L.push('');
 		}
@@ -266,13 +273,13 @@ export function formatDigest(data, opts = {}) {
 		}
 
 		if (branches.length) {
-			L.push('## Abandoned branches');
+			L.push(`## Abandoned branches${scope}`);
 			L.push('_Branches this session left. What happened on them exists only as these summaries._');
 			L.push('');
 			for (const b of branches.slice(-3)) { L.push(trunc(b.text, compactionCap)); L.push(''); }
 		}
 
-		const timeline = renderTimeline(older, timelinePrompts);
+		const timeline = renderTimeline(older, timelinePrompts, scope);
 		if (timeline) { L.push(`## Earlier (compressed)`); L.push(timeline); L.push(''); }
 
 		// Offsets into the joined string, so the clamp never has to re-find them.

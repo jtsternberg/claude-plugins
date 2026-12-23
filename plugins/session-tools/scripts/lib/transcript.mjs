@@ -38,6 +38,8 @@
 //     duplicate top-level `.toolUseResult`. The duplicate is always dropped; the
 //     content block is dropped for catch-up fidelity and kept (clipped) under
 //     `{ archive: true }`, which md/json parse with.
+//   - Titles are {type:"custom-title", customTitle} and {type:"ai-title", aiTitle},
+//     re-appended throughout the file, so the newest one is near the end.
 //   - ~/.claude/todos/ is empty in 2.1.219; todo state must come from the last
 //     TodoWrite tool_use input in the transcript.
 //
@@ -55,6 +57,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { linesBackward, linesForward } from './jsonl.mjs';
 
 // Claude config dirs, in lookup order: $CLAUDE_CONFIG_DIR (default ~/.claude),
 // then each dir in $AGENT_CLAUDE_CONFIG_DIRS (colon-separated) — a second
@@ -441,52 +444,115 @@ export function humanIdle(ms) {
 	return `${Math.round(h / 24)}d ago`;
 }
 
+/** The title a record sets, or null. Claude's two title records and pi's /name. */
+export function titleOf(o) {
+	if (o?.type === 'custom-title') return o.customTitle || null;
+	if (o?.type === 'ai-title') return o.aiTitle || null;
+	if (o?.type === 'session_info') return o.name || null;
+	return null;
+}
+
+// Bounds for a digest's read back from the end. It reads at least MIN, so any
+// transcript smaller than that is read whole and its totals are exact (all but 12 of
+// 3,839 sessions, 2026-12). Past MIN it stops at the last compaction plus a full
+// window of turns; a session that never compacted stops at MAX.
+const TAIL_MIN_BYTES = 32 * 1024 * 1024;
+const TAIL_MAX_BYTES = 64 * 1024 * 1024;
+
+const HEAD_TITLE_BYTES = 256 * 1024;
+const HEAD_MAX_BYTES = 4 * 1024 * 1024;
+
+/** What only the start of the file says: the harness header, first message, early titles. */
+function readHead(filePath, opts) {
+	const head = { header: null, firstObj: null, custom: null, ai: null };
+	for (const { text, end } of linesForward(filePath, opts)) {
+		if (text.trim()) {
+			let o = null;
+			try { o = JSON.parse(text); } catch { /* malformed */ }
+			head.header ??= o || {};
+			if (o?.sessionId && o.message) head.firstObj ??= o;
+			if (o?.type === 'ai-title') head.ai = titleOf(o) || head.ai;
+			else head.custom = titleOf(o) || head.custom;
+		}
+		if (end >= (head.firstObj ? HEAD_TITLE_BYTES : HEAD_MAX_BYTES)) break;
+	}
+	head.header ??= {};
+	return head;
+}
+
 /**
- * Read + parse a whole transcript. Returns { meta, entries, subagents }.
- * Deliberately a full read: a 5.7 MB file parses in well under the 1s budget,
- * and partial reads would break tail-state detection.
+ * Decides when a backward read has enough. Without `tail` it never does.
+ * `enough(line, entry, entries)` takes each kept entry (or null) as it is read;
+ * `entries` is newest-first.
+ */
+function tailBound(tail) {
+	if (!tail) return () => false;
+	const { turns = 12, minBytes = TAIL_MIN_BYTES, maxBytes = TAIL_MAX_BYTES } = tail;
+	let compacted = false, texts = 0, need = turns;
+	return ({ start, size }, entry, entries) => {
+		if (entry?.kind === 'compaction') compacted = true;
+		else if (entry?.kind === 'text' && entry.text) texts++;
+		const bytes = size - start;
+		// The cap yields to an empty result: "no turns" must mean the session has none.
+		if (bytes >= maxBytes && texts) return true;
+		if (bytes < minBytes || !compacted || texts < need) return false;
+		// Records overcount turns (a replayed prompt collapses), so confirm by merging,
+		// and wait for the shortfall before merging again.
+		const merged = mergeConversation([...entries].reverse()).filter(t => t.kind !== 'compaction').length;
+		need = texts + Math.max(0, turns - merged);
+		return merged >= turns;
+	};
+}
+
+/** null when the read reached the start of the file, else what it covered. */
+function partialRead(line, entries) {
+	if (!line || line.start === 0) return null;
+	return { bytesRead: line.size - line.start, since: entries.find(e => e.ts)?.ts || null };
+}
+
+/**
+ * Parse a transcript, reading it line by line from the end.
+ * Returns { meta, entries, subagents }.
+ *
+ * Reads the whole session unless `opts.tail` ({ turns, minBytes, maxBytes }) asks for
+ * just enough of the end to fill a digest. When that stops short of the start,
+ * `meta.partialRead` is { bytesRead, since } and everything derived from `entries`
+ * covers only that part; identity and start time still come from the head.
  */
 export function parseTranscript(filePath, opts = {}) {
-	const raw = fs.readFileSync(filePath, 'utf8');
-	const lines = raw.split('\n');
-	const entries = [];
-	let header = {};
-	try { header = JSON.parse(lines.find(line => line.trim()) || '{}'); } catch { /* malformed first record */ }
+	const head = readHead(filePath, opts);
+	const { header } = head;
 	// pi's header is type:"session" — metadata only, and its entries are a TREE, so it
 	// gets its own reader rather than a pass over this linear Claude/Codex loop.
-	if (header.type === 'session' && header.id && 'cwd' in header) return parsePiTranscript(filePath, lines, header, opts);
+	if (header.type === 'session' && header.id && 'cwd' in header) return parsePiTranscript(filePath, head, opts);
 	const codexMeta = header.type === 'session_meta' && header.payload?.id ? header : null;
-	let firstObj = null, lastObj = null;
+	const entries = [];
+	const enough = tailBound(opts.tail);
+	let firstObj = null, lastObj = null, line = null;
 	const titles = { custom: null, ai: null };
 
-	for (const line of lines) {
-		if (!line.trim()) continue;
-		// Cheap pre-pass for identity + titles, which live on records parseLine drops.
-		if (!firstObj || !titles.custom) {
-			try {
-				const o = JSON.parse(line);
-				if (o && o.sessionId && o.message && !firstObj) firstObj = o;
-				if (o && o.sessionId && o.message) lastObj = o;
-				if (o && o.type === 'custom-title' && o.title) titles.custom = o.title;
-				if (o && o.type === 'ai-title' && o.title) titles.ai = o.title;
-				if (o && o.type === 'session_info' && o.name) titles.custom = titles.custom || o.name;
-				const e = parseLine(line, opts);
-				if (e) entries.push(e);
-				continue;
-			} catch { /* fall through */ }
-		}
-		try {
-			const o = JSON.parse(line);
-			if (o && o.sessionId && o.message) lastObj = o;
-			if (o && o.type === 'custom-title' && o.title) titles.custom = o.title;
-			if (o && o.type === 'ai-title' && o.title) titles.ai = o.title;
-			if (o && o.type === 'session_info' && o.name) titles.custom = titles.custom || o.name;
-		} catch { /* ignore malformed */ }
-		const e = parseLine(line, opts);
+	for (line of linesBackward(filePath, opts)) {
+		if (!line.text.trim()) continue;
+		let o;
+		try { o = JSON.parse(line.text); } catch { continue; }
+		if (o?.sessionId && o.message) { lastObj ??= o; firstObj = o; }
+		if (o?.type === 'ai-title') titles.ai ??= titleOf(o);
+		else titles.custom ??= titleOf(o);
+		const e = parseEntry(o, opts);
 		if (e) entries.push(e);
+		if (enough(line, e, entries)) break;
 	}
+	entries.reverse();
 
+	const partial = partialRead(line, entries);
+	if (partial) {
+		// The oldest record read is not the first one, so its timestamp is not the start.
+		firstObj = head.firstObj || (firstObj && { ...firstObj, timestamp: null });
+		titles.custom ??= head.custom;
+		titles.ai ??= head.ai;
+	}
 	const meta = readMeta(filePath, firstObj, lastObj, titles);
+	meta.partialRead = partial;
 	if (codexMeta) { meta.sessionId = codexMeta.payload.id; meta.cwd = codexMeta.payload.cwd || null; meta.gitBranch = codexMeta.payload.git?.branch || null; meta.startedAt = codexMeta.timestamp || null; meta.harness = 'codex'; meta.limitations = ['Codex tool calls and outputs are omitted', 'Codex lifecycle and tail status are not fully classified']; }
 	return {
 		meta,
@@ -500,47 +566,38 @@ export function parseTranscript(filePath, opts = {}) {
  *
  * pi entries form a tree (`id`/`parentId`) and `/tree` branches in place, so the file
  * holds paths the session walked away from. Reading it linearly would mix abandoned
- * branches into a catch-up. The leaf is the last entry written; follow `parentId` back
- * to the root and emit that path in order. Two things ride along on it: a
- * `branch_summary` entry (pi's summary of the branch it left) is kept, and a
- * `context_edit` with `replacement: null` omits its target from the context.
+ * branches into a catch-up. The leaf is the last entry written, and pi only appends, so
+ * a parent always sits earlier in the file than its child: one backward pass that
+ * follows `parentId` visits the whole path without holding the tree. Two things ride
+ * along on it: a `branch_summary` entry (pi's summary of the branch it left) is kept,
+ * and a `context_edit` with `replacement: null` omits its target from the context.
  */
-function parsePiTranscript(filePath, lines, header, opts) {
-	const byId = new Map();
-	let leaf = null;
-	let name = null;
-	for (const line of lines) {
-		if (!line.trim()) continue;
-		let o;
-		try { o = JSON.parse(line); } catch { continue; }
-		if (!o || typeof o !== 'object') continue;
-		if (o.type === 'session_info' && o.name) name = o.name;
-		if (!o.id) continue;
-		byId.set(o.id, o);
-		leaf = o;
-	}
-
-	const path = [];
-	const walked = new Set();
-	for (let cur = leaf; cur && cur.id && !walked.has(cur.id); cur = byId.get(cur.parentId)) {
-		walked.add(cur.id);
-		path.push(cur);
-	}
-	path.reverse();
-
-	const omitted = new Set();
-	for (const o of path) {
-		if (o.type === 'context_edit' && o.replacement === null && o.targetId) omitted.add(o.targetId);
-	}
-
+function parsePiTranscript(filePath, { header, custom }, opts) {
 	const entries = [];
-	for (const o of path) {
-		if (omitted.has(o.id)) continue;
-		const e = parseEntry(o, opts);
-		if (e) entries.push(e);
+	const omitted = new Set();
+	const enough = tailBound(opts.tail);
+	let leaf = null, want = null, name = null, line = null;
+	for (line of linesBackward(filePath, opts)) {
+		if (!line.text.trim()) continue;
+		let o;
+		try { o = JSON.parse(line.text); } catch { continue; }
+		if (!o || typeof o !== 'object') continue;
+		name ??= titleOf(o);
+		let e = null;
+		if (o.id && (!leaf || o.id === want)) {
+			leaf ??= o;
+			want = o.parentId;
+			if (o.type === 'context_edit' && o.replacement === null && o.targetId) omitted.add(o.targetId);
+			if (!omitted.has(o.id)) e = parseEntry(o, opts);
+			if (e) entries.push(e);
+		}
+		if (enough(line, e, entries)) break;
 	}
+	entries.reverse();
 
-	const meta = readMeta(filePath, null, null, { custom: name, ai: null });
+	const partial = partialRead(line, entries);
+	const meta = readMeta(filePath, null, null, { custom: name || (partial && custom), ai: null });
+	meta.partialRead = partial;
 	meta.sessionId = header.id;
 	meta.cwd = header.cwd || null;
 	meta.startedAt = header.timestamp || null;

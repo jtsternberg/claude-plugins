@@ -144,6 +144,8 @@ So this reads the JSONL directly. That works on dead sessions, costs zero tokens
 
 Typical reduction is 200–800x. Measured: 5.4 MB → 6 KB in 117 ms.
 
+A very large transcript is read back from the end only as far as the digest needs, so an 836 MB one takes about 0.3 s (bounds: `TAIL_MIN_BYTES` / `TAIL_MAX_BYTES` in `scripts/lib/transcript.mjs`). The digest then says how much it read, and labels its counts as covering that part. The other formats stream the whole file.
+
 #### `export-session.mjs` — the `claude export` that doesn't exist
 
 The digest is one format of a general-purpose transcript reader, usable on its own and by other tools:
@@ -278,7 +280,7 @@ Codex support arrive in every reading skill at once:
 plugins/session-tools/
 ├── scripts/            ← shared: lib/, export-session.mjs, nudge.mjs, install-wrapper.sh
 ├── references/         ← shared prose: reading-a-digest.md
-├── tests/              ← transcript.test.mjs
+├── tests/              ← node --test suites
 └── skills/             ← sessions-catch-up, self-recap, sessions-fork, sessions-weekly-recap, note-to-self
 ```
 
@@ -300,6 +302,7 @@ duplicate (hotline's switchboard).
 | File | Purpose |
 |------|---------|
 | `scripts/lib/transcript.mjs` | **Source of truth** for parsing + derived signals |
+| `scripts/lib/jsonl.mjs` | Line-by-line JSONL reading, from either end |
 | `scripts/lib/session-index.mjs` | id/prefix/slug/claude.ai-link resolution + cached index |
 | `scripts/lib/format.mjs` | digest / md / text / json renderers |
 | `scripts/export-session.mjs` | CLI entry |
@@ -314,6 +317,7 @@ Covered by the repo-wide runner (`bash tests/run-all.sh`), or directly:
 ```bash
 node --test plugins/session-tools/tests/transcript.test.mjs
 node --test plugins/session-tools/tests/pi-session.test.mjs
+node --test plugins/session-tools/tests/large-transcript.test.mjs
 ```
 
 ---

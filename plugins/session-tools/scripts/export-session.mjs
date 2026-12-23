@@ -21,6 +21,8 @@
 //   --format md|json|text|digest   output shape (default: digest)
 //       md/json parse at ARCHIVE fidelity: slash commands and tool output are kept,
 //       because those shapes stand in for the transcript. digest/text stay lossy.
+//       digest reads back from the end and, on a very large transcript, stops before
+//       the start and says how much it read. The others read it all.
 //   --window N                     turns kept verbatim in a digest (default 12)
 //   --max-chars N                  digest budget ceiling (default 40000)
 //   --truncate N                   per-turn char cap in a digest (default 2000)
@@ -142,7 +144,11 @@ async function main() {
 	// so they parse at archive fidelity (slash commands and tool output kept). The
 	// digest and text shapes stay lossy on purpose. Codex tool records are omitted.
 	const archive = o.format === 'md' || o.format === 'json';
-	const parsed = parseTranscript(file, { archive });
+	const window = o.window ?? (o.fast ? 8 : 12);
+	// Only the digest may stop before the start of the file; the other shapes stand in
+	// for the whole session.
+	const whole = archive || o.format === 'text';
+	const parsed = parseTranscript(file, { archive, tail: whole ? null : { turns: window } });
 	const signals = deriveSignals(parsed.entries, parsed.subagents);
 	if (parsed.meta.harness === 'codex') signals.tail = { state: 'unknown', detail: 'Codex tool and lifecycle records are not classified; inspect the transcript for pending work' };
 	const data = { meta: parsed.meta, entries: parsed.entries, signals };
@@ -160,7 +166,7 @@ async function main() {
 		case 'digest':
 		default:
 			out = formatDigest(data, {
-				window: o.window ?? (o.fast ? 8 : 12),
+				window,
 				maxChars: o.maxChars,
 				truncAt: o.truncAt ?? (o.fast ? 1200 : 2000),
 				compactionCap: o.compactionCap ?? (o.fast ? 4000 : 8000),

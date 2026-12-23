@@ -62,6 +62,20 @@ names a different Ollama decision model.
   by any method — never imply you know why something was decided if only the decision
   was recorded.
 
+## A partial read
+
+On a transcript of tens of MB or more, the digest reads back from the end and stops once it
+has the last compaction summary and a full window of turns, or at a byte cap if the session
+never compacted (`TAIL_MIN_BYTES` and `TAIL_MAX_BYTES` in `scripts/lib/transcript.mjs`). It
+then prints a `partial read` line saying how far back it went.
+
+- Turn counts, files, beads, todos, commands, skills, errors and abandoned branches cover
+  only that part, and their headings say `in the part read`. Report them that way, never as
+  session totals. A missing section means none in that part.
+- Tail state, recent turns, the compaction summary, start time, cwd and subagents are not
+  affected. The title is the newest one in the part read, else the one from the start.
+- `--format json` reads the whole session (about 12 s for 836 MB); its `signals` hold the totals.
+
 ## Do not fabricate
 
 A thin transcript gets a thin answer. "The transcript doesn't show why" is a correct
