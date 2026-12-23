@@ -16,6 +16,9 @@ comparison table.
 Files are picked by mtime >= start; messages by their own timestamp, so a session
 spanning two periods contributes to each.
 
+The correction and turn-end hooks' live logs for the period (hooks/logstore.py)
+go to logged.jsonl and the report, and mark the matching bundle records.
+
 Local only: no network, no model calls. Stdlib only.
 Schema notes come from session-tools' lib/transcript.mjs (noise patterns,
 isMeta / isCompactSummary / isSidechain handling) plus fields observed in the
@@ -526,11 +529,54 @@ def read_codex(path, stats):
 
 # ----------------------------------------------------------------- main ---
 def render(r):
+    logged = " | logged=correction" if r.get("logged") else ""
     return (f"=== {r['id']} | {r['ts_et']} | {r['project']} | session {r['session_id']} | "
-            f"compactions_before={r['compactions_before']} | model={r['model']} ===\n"
+            f"compactions_before={r['compactions_before']} | model={r['model']}{logged} ===\n"
             f"--- AGENT BEFORE ---\n{r['before']}\n"
             f"--- JT ---\n{r['text']}\n"
             f"--- AGENT AFTER ---\n{r['after']}\n\n")
+
+
+# ----------------------------------------------------------- live logs ----
+def read_log(folder, pattern, start, end):
+    """Lines of the hooks' logs stamped inside [start, end), oldest first."""
+    rows = []
+    for path in sorted(glob.glob(os.path.join(glob.escape(folder), pattern))):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    o = json.loads(line)
+                    day = o["ts_et"][:10]
+                except Exception:
+                    continue
+                if day >= start and (end is None or day < end):
+                    rows.append(o)
+    return sorted(rows, key=lambda o: o["ts_et"])
+
+
+def match_logged(corrections, recs):
+    """Mark the records the live hook flagged; a scrubbed prefix within one session identifies one."""
+    def key(session, text):
+        return session, " ".join((text or "").split())[:60]
+
+    by_key = defaultdict(list)
+    for r in recs:
+        if r["speaker"] in ("human", "unknown"):
+            by_key[key(r["session_id"], r["text"])].append(r)
+    for c in corrections:
+        found = by_key.get(key(c.get("session_id"), c.get("message")))
+        r = found.pop(0) if found else None
+        if r:
+            r["logged"] = True
+        c["record_id"] = r["id"] if r else None
+
+
+def turn_end_summary(rows):
+    pushes = sum(o.get("event") == "push" for o in rows)
+    results = Counter(o.get("result") for o in rows if o.get("event") == "outcome")
+    work, question = results["work"], results["question"]
+    return (f"Turn-end pushes: {pushes}; ended in work {work}, in a second question {question}, "
+            f"interrupted or not yet known {max(0, pushes - work - question)}")
 
 
 def parse_day(s):
@@ -640,6 +686,21 @@ def main():
             r["before"] = ""
             r["after"] = ""
 
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
+    import logstore
+
+    log_folder = logstore.log_dir()
+    corrections = read_log(log_folder, "corrections*.jsonl", args.start, args.end)
+    match_logged(corrections, recs)
+    with open(os.path.join(DATA, "logged.jsonl"), "w") as f:
+        for c in corrections:
+            f.write(json.dumps(c, ensure_ascii=False) + "\n")
+    matched = sum(bool(c["record_id"]) for c in corrections)
+    live = ["## Live logs", "",
+            f"Logged corrections: {len(corrections)} ({matched} matched to a record, "
+            f"{len(corrections) - matched} only in logged.jsonl)",
+            turn_end_summary(read_log(log_folder, "turn-ends-*.jsonl", args.start, args.end))]
+
     with open(os.path.join(DATA, "messages.jsonl"), "w") as f:
         for r in recs:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
@@ -740,6 +801,7 @@ def main():
         w(f"- Unparseable JSON lines skipped inside files: {stats['bad_lines']}\n")
         w(f"- Messages dropped for predating the window (outside the window, in files that were modified later): {stats['pre_window_skipped']}\n")
         w(f"- Records written: {len(recs)}\n\n")
+        w("\n".join(live) + "\n\n")
         w("Records by speaker: " + ", ".join(f"{k} {v}" for k, v in by_sp.most_common()) + "\n\n")
         w("Human+unknown records by project (top 25):\n\n")
         for p, c in proj_total.most_common(25):

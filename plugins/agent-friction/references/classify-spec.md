@@ -17,6 +17,8 @@ Record every moment where the user corrected, rejected, or complained about an a
 --- AGENT AFTER ---    how the agent answered
 ```
 
+A header ending `logged=correction` marks a message the live hook already flagged: it is a candidate, so no search is needed to find it. Judge it like any other (the detector can be wrong) and categorize it. `<period>/logged.jsonl` holds every flagged message of the period with the agent text before it; read the lines whose `record_id` is null as well, and record the corrections among them with `id` `logged-<line number>`.
+
 Some records are not the user at all but text another agent pasted in. Mark those (`confidence` below) and move on.
 
 ## What counts as a correction

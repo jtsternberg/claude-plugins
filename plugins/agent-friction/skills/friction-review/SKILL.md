@@ -34,7 +34,9 @@ PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT}"
 python3 "$PLUGIN_ROOT/extract.py" --start <YYYY-MM-DD> --end <YYYY-MM-DD>
 ```
 
-Output lands in `DATA/<start>_<end>/`: `messages.jsonl`, `bundles/human-NN.numbered.txt`, `redactions.txt`, `extract-report.md`. Re-running a period rebuilds only that folder. Read `extract-report.md`: parse failures should be 0; its last section lists known gaps. `speaker: human` means likely, not certain.
+Output lands in `DATA/<start>_<end>/`: `messages.jsonl`, `bundles/human-NN.numbered.txt`, `logged.jsonl`, `redactions.txt`, `extract-report.md`. Re-running a period rebuilds only that folder. Read `extract-report.md`: parse failures should be 0; its last section lists known gaps. `speaker: human` means likely, not certain.
+
+The hooks' live logs for the period are an input too: flagged corrections land in `logged.jsonl` and mark their bundle records `logged=correction`, so they are candidates already found. The report's "Live logs" section counts the turn-end pushes and how many ended in work against a second question.
 
 ## 3. Classify
 
@@ -50,7 +52,7 @@ Output lands in `DATA/<start>_<end>/`: `messages.jsonl`, `bundles/human-NN.numbe
 Use a different session from the one that classified. Open the raw transcripts (`transcript_path` and `line` in `messages.jsonl`) and check:
 
 - **Precision:** a random sample of flagged incidents (aim for 30 or all, if fewer). Confirmed ÷ sampled.
-- **Recall:** a random sample of records NOT flagged (aim for 50 human-speaker records). Missed corrections found ÷ sampled gives the miss rate; estimated recall = flagged ÷ (flagged + miss rate × unflagged records).
+- **Recall:** a random sample of records NOT flagged (aim for 50 human-speaker records; a `logged=correction` mark does not count as flagged until the classifier records it). Missed corrections found ÷ sampled gives the miss rate; estimated recall = flagged ÷ (flagged + miss rate × unflagged records).
 
 Show the arithmetic, e.g. "22 of 30 confirmed = 73%; 3 of 50 unflagged were corrections = 6% × 400 unflagged ≈ 24 missed; recall ≈ 100 ÷ 124 = 81%". Models over-report on short flat messages and under-report on quiet restatements.
 
@@ -62,4 +64,4 @@ Report the comparison with earlier periods as a **rate per 100 messages**, never
 
 ## Done
 
-Give the user the period folder path, the rate and its comparison, the precision/recall figures, and the top recurring rules or documents cited. Fixing those rules is a separate task.
+Give the user the period folder path, the rate and its comparison, the precision/recall figures, the top recurring rules or documents cited, and the report's turn-end push counts. Fixing those rules is a separate task.
