@@ -7,7 +7,7 @@ that needs the network or a model runs in a detached copy of this script
 
 Environment:
   AGENT_FRICTION_CORRECTIONS=off  disable
-  AGENT_FRICTION_DETECTOR         model:sonnet (default) | model:<name> | jev | text
+  AGENT_FRICTION_DETECTOR         text (default) | model:<name> | jev
   AGENT_FRICTION_LOG              log file (default $XDG_DATA_HOME/agent-friction/corrections.jsonl)
   AGENT_FRICTION_RESET=1          on a text-detector hit, tell the agent to run off-track
 """
@@ -22,7 +22,7 @@ HOOKS = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HOOKS)
 sys.path[:0] = [HOOKS, PLUGIN]
 
-DEFAULT_DETECTOR = "model:sonnet"
+DEFAULT_DETECTOR = "text"
 OFF = ("off", "0", "false", "no")
 ERR_MAX = 64 * 1024
 TAIL_BYTES = 1024 * 1024

@@ -27,17 +27,15 @@ python3 extract.py --start 2026-12-15 --end 2026-12-20   # US Eastern dates, --e
 
 The log is `$AGENT_FRICTION_LOG`, else `${XDG_DATA_HOME:-~/.local/share}/agent-friction/corrections.jsonl`. It holds private conversation text (mode 0600, best-effort secret scrubbing). Errors go to `errors.log` beside it.
 
-**By default every message you type is sent to Claude Sonnet** in a separate `claude -p` call, under whatever account `claude` is logged in to, and it counts against that account's usage (about $3.50 of API-priced usage per 1,000 messages). Pick another detector, or turn the hook off:
+By default the hook uses `text`, local patterns: no network, no cost. Pick another detector, or turn the hook off:
 
 | Variable | Effect |
 |---|---|
-| `AGENT_FRICTION_DETECTOR` | `model:sonnet` (default), `model:haiku`, `jev`, or `text` |
+| `AGENT_FRICTION_DETECTOR` | `text` (default), `model:sonnet`, `model:<name>`, or `jev` |
 | `AGENT_FRICTION_CORRECTIONS=off` | disable the hook |
 | `AGENT_FRICTION_RESET=1` | on a `text` hit, also tell the agent to run `off-track` (off by default) |
 
-- `text`: local patterns, nothing leaves the machine. High miss rate: it found a quarter of corrections in testing.
-- `model:<name>`: a Claude model through the `claude` CLI, run detached so the prompt never waits.
-- `jev`: the `decide` CLI, detached. **With its `typesafe` backend your message goes to api.typesafe.ai**, a third party.
+Measured on 285 hand-labelled messages from one person (precision / recall / median latency): `text` 0.59 / 0.25 / 0.05 s, free, and the message stays on your machine. `model:sonnet` 0.81 / 0.79 / 2.0 s, and `model:haiku` 0.81 / 0.57 / 2.8 s: each message goes to Anthropic in a separate `claude -p` call under the account `claude` is logged in to, using about $3.44 (sonnet) or $0.18 (haiku) of API-priced usage per 1,000 messages. `jev` 0.53 / 0.81 / 0.3 s: each message goes through the `decide` CLI, and **with its `typesafe` backend to api.typesafe.ai**, a third party, at about 325,000 input and 20,000 output tokens per 1,000 messages on that account. For accuracy, set `model:sonnet` and accept the usage. The slower three run detached, so the prompt never waits.
 
 If the CLI is missing or the call fails, the hook uses `text`. A message that looks like it holds a secret or webhook URL is only ever checked with `text`.
 

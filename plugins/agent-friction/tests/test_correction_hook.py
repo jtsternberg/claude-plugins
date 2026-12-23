@@ -199,13 +199,14 @@ class SlowDetectors(Scratch):
         self.run_hook(MISS)
         self.assertEqual(self.lines(wait=True)[0]["detector"], "model:sonnet")
 
-    def test_default_is_the_sonnet_model_in_the_background(self):
+    def test_default_is_text_and_starts_no_model_call(self):
         del self.env["AGENT_FRICTION_DETECTOR"]
-        self.stub("claude", "import json,time\ntime.sleep(3)\nprint(json.dumps({'result':'yes'}))")
-        start = time.time()
-        self.run_hook(MISS)
-        self.assertLess(time.time() - start, 2.5)
-        self.assertEqual(self.lines(wait=True)[0]["detector"], "model:sonnet")
+        called = os.path.join(self.tmp.name, "called")
+        for name in ("claude", "decide"):
+            self.stub(name, f"open({called!r},'w').write('x')")
+        self.run_hook(HIT)
+        self.assertEqual(self.lines()[0]["detector"], "text")
+        self.assertFalse(os.path.exists(called))
 
     def test_garbage_stdin_fails_open(self):
         self.assertEqual(self.run_hook("", raw="{not json"), "")

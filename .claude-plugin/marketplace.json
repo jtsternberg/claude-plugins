@@ -154,7 +154,7 @@
     {
       "name": "agent-friction",
       "source": "./plugins/agent-friction",
-      "description": "Finds the moments a user corrected, rejected, or repeated themselves to a Claude Code or Codex agent in a date window, so the instructions and tooling that caused them can be fixed. Ships a local transcript extractor and the friction-review skill. The off-track skill resets an agent that drifted from the request and has it do the work. Also ships memory-note hooks: a write-time check for provenance and a session-start sweep of notes past their check date. A UserPromptSubmit hook logs the messages that correct the agent, using a background Claude model call with a local pattern fallback."
+      "description": "Finds the moments a user corrected, rejected, or repeated themselves to a Claude Code or Codex agent in a date window, so the instructions and tooling that caused them can be fixed. Ships a local transcript extractor and the friction-review skill. The off-track skill resets an agent that drifted from the request and has it do the work. Also ships memory-note hooks: a write-time check for provenance and a session-start sweep of notes past their check date. A UserPromptSubmit hook logs the messages that correct the agent, using local patterns by default or an opt-in model call."
     },
     {
       "name": "mac-caffeinate",
