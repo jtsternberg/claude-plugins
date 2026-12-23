@@ -6,8 +6,8 @@ later reference is to the *answer tokens* — "fold" / "defer", "now" / "after
 81", "3" / "keep 2" — and those carry no subject. The ledger is where the
 subject lives, so `Next for you:` stays actionable without scrollback.
 
-It holds every ask, not only decisions, because maestro's Stop hook
-(`hooks/next-for-you.py`) reads it after each reply and shows
+It holds every ask, not only decisions, because the maestro plugin's Stop hook
+(`hooks/next-for-you.py`, not part of a skill installed on its own) reads it after each reply and shows
 the human the first section under `Open`:
 
 ```

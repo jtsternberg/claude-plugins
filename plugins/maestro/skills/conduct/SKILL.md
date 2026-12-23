@@ -140,13 +140,13 @@ dependencies in the PR description, not just chat.
 - Report settled facts; hold variable interim state ("A thinks X but B might
   flip it") until it settles. Interim heartbeats are one line.
 - **Every ask is one action, never a menu, and lives in the ledger** (below).
-  Maestro's Stop hook reads the ledger and shows the top ask under every reply: `Next for you (2): <its Next: line> #<slug>`. The hook
+  The maestro plugin's Stop hook reads the ledger and shows the top ask under every reply: `Next for you (2): <its Next: line> #<slug>`. The hook
   owns that line, so explain a new ask once, in the reply that raises it, and
   end without a `Next for you:` of your own. The model never sees the hook's
   output; keeping it right means keeping the ledger right.
 - **Where the hook isn't running, end the reply with `Next for you: <the single
-  action>` yourself:** with hooks disabled, when the ledger isn't named with the
-  full session ID, or when the human says no line appears. Codex runs a plugin's
+  action>` yourself:** when this skill was installed without the maestro plugin,
+  with hooks disabled, when the ledger isn't named with the full session ID, or when the human says no line appears. Codex runs a plugin's
   hook only after the human trusts it, so there, tell them once that `/hooks`
   turns the line on, and write it yourself until they say it appears.
 - `Next for you: nothing` is always yours to write, because the hook is silent
