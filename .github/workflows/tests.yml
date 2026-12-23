@@ -35,6 +35,12 @@ jobs:
         with:
           python-version: '3.12'
 
+      # The runner image ships PHP. Fail here if it stops doing so, because the
+      # workspace-status suite skips itself without these extensions.
+      - name: Check PHP
+        run: |
+          php -r 'exit(function_exists("pcntl_fork") && function_exists("posix_setsid") ? 0 : 1);'
+
       # The run prints a passed/failed/skipped summary at the end. Read it — a
       # green exit over a pile of skips is the failure mode this file exists to
       # catch, and it looks identical to a real pass from the badge alone.

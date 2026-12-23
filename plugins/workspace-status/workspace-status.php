@@ -73,8 +73,186 @@ function get_ssh_host() {
  * Terminal columns the text occupies, ignoring ANSI escapes.
  */
 function visible_width($text) {
-    $plain = preg_replace('/\e\[[0-9;]*m/', '', $text);
+    $plain = preg_replace('/\e\[[0-9;:]*m|\e\]8;[^\a\e]*(?:\a|\e\\\\)/', '', $text);
     return function_exists('mb_strwidth') ? mb_strwidth($plain, 'UTF-8') : strlen(utf8_decode($plain));
+}
+
+/**
+ * Start every slot script: executable files in ~/.config/workspace-status/slots/{line1,line2,below}/.
+ * Only the user's own config is read, so a cloned repo cannot run code through the status line.
+ *
+ * Each script gets a forked supervisor that leads its own process group, so a timeout can kill the
+ * script together with its children. The supervisor holds the deadline itself: Claude Code may kill
+ * the status line mid-run, and the scripts must still die on time.
+ *
+ * @param string $input Raw JSON from Claude Code, passed to each script on stdin
+ * @return array|null ['deadline' => hrtime ns, 'runs' => [[slot, socket], ...]] or null with no slots
+ */
+function start_slots($input) {
+    $root = ($_SERVER['HOME'] ?? '') . '/.config/workspace-status/slots';
+    if (!is_dir($root) || !function_exists('pcntl_fork') || !function_exists('posix_setsid')) {
+        return null;
+    }
+
+    // The variable is for the tests; the README documents the default.
+    $limit_ms = (int)getenv('WORKSPACE_STATUS_SLOT_MS') ?: 300;
+    $deadline = hrtime(true) + $limit_ms * 1000000;
+
+    $runs = [];
+    foreach (['line1' => 1, 'line2' => 1, 'below' => 3] as $slot => $max_lines) {
+        foreach (@scandir("$root/$slot") ?: [] as $name) {
+            $file = "$root/$slot/$name";
+            if ($name[0] === '.' || !is_file($file) || !is_executable($file)) {
+                continue;
+            }
+            $pair = @stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+            $pid = $pair ? @pcntl_fork() : -1;
+            if ($pid === 0) {
+                // A warning printed here would land in the status line.
+                error_reporting(0);
+                posix_setsid();
+                try {
+                    fwrite($pair[1], clean_slot_output(run_slot_script($file, $input, $deadline), $max_lines));
+                } catch (Throwable $e) {
+                    // Shows nothing, like any other failure.
+                }
+                // Closing is not enough: a background job left by the script holds a copy of the socket.
+                stream_socket_shutdown($pair[1], STREAM_SHUT_RDWR);
+                if (hrtime(true) >= $deadline) {
+                    posix_kill(-getmypid(), SIGKILL);
+                }
+                exit(0);
+            }
+            if ($pid > 0) {
+                fclose($pair[1]);
+                stream_set_blocking($pair[0], false);
+                $runs[] = [$slot, $pair[0]];
+            }
+        }
+    }
+    return ['deadline' => $deadline, 'runs' => $runs];
+}
+
+/**
+ * Run one slot script and return its stdout, or '' if it fails or passes the deadline.
+ * Waits for the script to exit, not for its stdout to close, so it may leave a background job.
+ */
+function run_slot_script($file, $input, $deadline) {
+    $proc = proc_open([$file], [['pipe', 'r'], ['pipe', 'w'], ['file', '/dev/null', 'w']], $pipes);
+    if (!$proc) {
+        return '';
+    }
+    stream_set_blocking($pipes[0], false);
+    stream_set_blocking($pipes[1], false);
+
+    $max_bytes = 65536;
+    $out = '';
+    while (true) {
+        // Checked before the read, so output written just before the exit is still collected.
+        $status = proc_get_status($proc);
+
+        if ($pipes[0]) {
+            $sent = $input === '' ? false : fwrite($pipes[0], $input);
+            if ($sent === false) {
+                fclose($pipes[0]);
+                $pipes[0] = null;
+            } else {
+                $input = substr($input, $sent);
+            }
+        }
+
+        do {
+            $chunk = (string)fread($pipes[1], 65536);
+            // Past the cap, keep reading so the script can finish, but drop the text.
+            $out .= substr($chunk, 0, $max_bytes - strlen($out));
+        } while ($chunk !== '' && hrtime(true) < $deadline && ($status['running'] || strlen($out) < $max_bytes));
+
+        if (!$status['running']) {
+            return $status['exitcode'] === 0 ? $out : '';
+        }
+        if (hrtime(true) >= $deadline) {
+            return '';
+        }
+        usleep(1000);
+    }
+}
+
+/**
+ * First $max_lines non-blank lines of a script's output, or ''. Keeps colors and OSC 8 links and
+ * drops every other escape sequence and control character, which could move the cursor or clear text.
+ */
+function clean_slot_output($out, $max_lines) {
+    if (function_exists('mb_scrub')) {
+        $out = mb_scrub($out, 'UTF-8');
+    }
+    $link_end = '(?:\a|\e\\\\)';
+    $out = preg_replace(
+        "/(?:\\e\\[[0-9;:]*m|\\e\\]8;[^\\a\\e\\n]*{$link_end})(*SKIP)(*FAIL)"
+        . "|\\e\\[[0-?]*[ -\\/]*[@-~]|\\e\\][^\\a\\e\\n]*{$link_end}?|\\e[ -~]?|[\\x00-\\x08\\x0b-\\x1f\\x7f]/",
+        '',
+        $out
+    );
+    $out = str_replace("\t", ' ', (string)$out);
+
+    $lines = [];
+    foreach (explode("\n", $out) as $line) {
+        if (visible_width(trim($line)) > 0 && count($lines) < $max_lines) {
+            $lines[] = rtrim($line);
+        }
+    }
+    $text = implode("\n", $lines);
+
+    // Small enough for a socket buffer, so the supervisor never waits for the status line to read it.
+    if (strlen($text) > 4096) {
+        return '';
+    }
+    // Close whatever the script, or the line limit, left open.
+    if (strpos($text, "\e]8;") !== false && !preg_match('/\e\]8;[^;\a\e]*;(?:\a|\e\\\\)(?!.*\e\]8;)/s', $text)) {
+        $text .= "\e]8;;\e\\";
+    }
+    if (strpos($text, "\e[") !== false && !preg_match('/\e\[0?m$/', $text)) {
+        $text .= "\e[0m";
+    }
+    return $text;
+}
+
+/**
+ * Wait for the slot scripts, up to their shared deadline.
+ *
+ * @param array|null $slots Return value of start_slots()
+ * @return array ['line1' => [text, ...], 'line2' => [...], 'below' => [...]] in filename order
+ */
+function collect_slots($slots) {
+    $texts = ['line1' => [], 'line2' => [], 'below' => []];
+    if ($slots === null) {
+        return $texts;
+    }
+
+    // The supervisors enforce the deadline; the margin only covers one that is itself stuck.
+    $deadline = $slots['deadline'] + 50 * 1000000;
+    $open = array_column($slots['runs'], 1);
+    $out = array_fill_keys(array_keys($open), '');
+    while ($open) {
+        $read = $open;
+        $write = $except = null;
+        $left_us = max(0, intdiv($deadline - hrtime(true), 1000));
+        if (!@stream_select($read, $write, $except, intdiv($left_us, 1000000), $left_us % 1000000)) {
+            break;
+        }
+        foreach ($read as $i => $socket) {
+            $out[$i] .= (string)fread($socket, 8192);
+            if (feof($socket)) {
+                unset($open[$i]);
+            }
+        }
+    }
+
+    foreach ($slots['runs'] as $i => [$slot]) {
+        if ($out[$i] !== '') {
+            $texts[$slot][] = $out[$i];
+        }
+    }
+    return $texts;
 }
 
 /**
@@ -560,9 +738,10 @@ function get_conversation_summary($transcript_path, $model) {
  * Generate the complete status line with model, directory, git, and prompt info.
  *
  * @param array $input_data Input data from Claude Code containing session and workspace info
+ * @param array|null $slots Running slot scripts, from start_slots()
  * @return string Formatted status line with ANSI color codes
  */
-function generate_status_line($input_data) {
+function generate_status_line($input_data, $slots = null) {
     // Line 1 is drawn as powerline segments; cost and summary trail the last arrow.
     $segments = [];
 
@@ -634,7 +813,8 @@ function generate_status_line($input_data) {
         $parts[] = get_conversation_summary($transcript_path, $ollama_model);
     }
 
-    $line1 = implode('  ', $parts);
+    $slot_texts = collect_slots($slots);
+    $line1 = implode('  ', array_merge($parts, $slot_texts['line1']));
 
     // Line 2: context bar + rate limits with visual bars
     $line2_parts = [];
@@ -660,18 +840,19 @@ function generate_status_line($input_data) {
     }
 
     $line2 = implode('  ', $line2_parts);
+    $line2_slot = implode('', array_map(fn($text) => '  ' . $text, $slot_texts['line2']));
 
     if (!empty($input_data['session_id'])) {
         $session = getMsg($input_data['session_id'], 'dark_gray');
         // Claude Code passes the terminal width as COLUMNS; a wrapped line would split the id mid-copy.
         $cols = (int)getenv('COLUMNS');
-        $fits = $cols <= 0 || visible_width($line2) + 3 + strlen($input_data['session_id']) <= $cols;
-        $line2 .= $fits ? ' | ' . $session : "\n" . $session;
+        $fits = $cols <= 0 || visible_width($line2 . $line2_slot) + 3 + strlen($input_data['session_id']) <= $cols;
+        $line2 .= $fits ? ' | ' . $session . $line2_slot : $line2_slot . "\n" . $session;
+    } else {
+        $line2 .= $line2_slot;
     }
 
-    $line1 .= "\n" . $line2;
-
-    return $line1;
+    return implode("\n", array_merge([$line1, $line2], $slot_texts['below']));
 }
 
 /**
@@ -740,8 +921,11 @@ function main() {
             exit(0);
         }
 
+        // Slot scripts run while the rest of the line is built
+        $slots = start_slots($input);
+
         // Generate status line
-        $status_line = generate_status_line($input_data);
+        $status_line = generate_status_line($input_data, $slots);
 
         // Log the status line event
         log_status_line($input_data, $status_line);

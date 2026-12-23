@@ -42,6 +42,7 @@ Displays a dynamic status line at the bottom of your Claude Code terminal showin
 - **Cost**: session cost in USD, after the last segment
 - **Context usage**: Visual bar showing conversation context consumption. When the session auto-compacts below the model's size, the bar is scaled to the model size with a yellow `│` at the compaction window and reads `56% (222k/~400k, max 1000k)`. The percentage is of the compaction window; the window itself is estimated (`~`) because Claude Code does not report it
 - **Session ID**: Shown at the end of the second line, so you don't need `/status` to copy it, or on its own third line when the terminal (`COLUMNS`) is too narrow to fit it
+- **Slots** (optional): text added by your own scripts — see below
 - **Conversation summary** (optional): 💭 one-line summary of recent messages from a local Ollama model — see below
 
 ## Example Output
@@ -64,9 +65,36 @@ OLLAMA_MODEL=qwen2.5-coder:1.5b
 
 The script requests a 2048-token context and `keep_alive: 90s`, so the model stays loaded while you're actively chatting and unloads 90 seconds after the last summary. Leave it unset if memory is tight.
 
+## Slots
+
+A slot is a folder of scripts that add text to the status line. Put a script in the folder and its output appears; print nothing and nothing appears.
+
+| Folder in `~/.config/workspace-status/slots/` | Where the text goes | Lines used per script |
+|---|---|---|
+| `line1/` | end of line 1 | first |
+| `line2/` | end of line 2, after the session ID when it fits there | first |
+| `below/` | new lines under everything else | first 3, never truncated |
+
+For example, show a failed build at the end of line 1. Save this as `~/.config/workspace-status/slots/line1/10-build` and run `chmod +x` on it:
+
+```bash
+#!/bin/bash
+dir=$(jq -r .workspace.current_dir)
+[ "$(cat "$dir/build/status" 2>/dev/null)" = failed ] || exit 0
+printf '\e[31m✗ build\e[0m\n'
+```
+
+- **Which files run:** executable files and symlinks to them, in filename order. Dotfiles and non-executable files are skipped. Folders inside your projects are never searched.
+- **Input:** the [JSON Claude Code sends to status lines](https://code.claude.com/docs/en/statusline) on stdin, and the terminal width in `COLUMNS`.
+- **Output:** colors and OSC 8 links are kept. Other escape sequences and blank lines are removed. A script that exits nonzero, or whose text is over 4096 bytes, shows nothing.
+- **Time limit:** all scripts run at the same time and share 300 ms. A script still running then is killed along with its children, and shows nothing.
+- **Slow work:** print a cached value and refresh it in the background, with `refresh-cache >/dev/null 2>&1 &`. Background jobs keep running if the script itself exits in time.
+
+To test a script, run `echo '{"workspace":{"current_dir":"'"$PWD"'"}}' | ~/.config/workspace-status/slots/line1/10-build`.
+
 ## Requirements
 
-- **PHP**: Must be installed and in PATH
+- **PHP**: Must be installed and in PATH. Slots also need its `pcntl` and `posix` extensions, which Homebrew and Debian/Ubuntu include
 - **Git**: For git status features (optional)
 - **Ollama**: Only if `OLLAMA_MODEL` is configured
 
@@ -88,6 +116,11 @@ Edit `workspace-status.php` to customize:
 **Git status not working:**
 - Verify you're in a git repository
 - Check git is installed: `git --version`
+
+**A slot script's text not showing:**
+- Run it by hand as shown under [Slots](#slots), and check that it exits 0 and takes well under 300 ms
+- Check it is executable: `ls -lL ~/.config/workspace-status/slots/*/`
+- Check PHP has both extensions: `php -m | grep -E 'pcntl|posix'`
 
 ## Additional Documentation
 
