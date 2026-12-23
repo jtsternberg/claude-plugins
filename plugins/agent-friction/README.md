@@ -45,7 +45,7 @@ To rerun the detector comparison on a later record, see `python3 eval/detector_a
 
 ## Turn-end push
 
-`hooks/turn-end.py` (Stop) acts only in unattended sessions: `AGENT_FRICTION_UNATTENDED=1`, or a session whose latest prompt is a hotline dial (read from the transcript, so no setup is needed; once a person types into the pane it counts as attended). When the last message ends on a question, a menu, an offer or a wait for a human, it blocks the stop once and tells the agent to decide reversible steps itself and to come back only for destructive, outward-facing, credential or preference calls. Local patterns only, no model call.
+`hooks/turn-end.py` (Stop) acts only in unattended sessions: `AGENT_FRICTION_UNATTENDED=1`, or a session whose latest prompt is a hotline dial (read from the transcript, so no setup is needed; once a person types into the pane it counts as attended). When the last message ends on a question, a menu, an offer or a wait for a human, it blocks the stop once and tells the agent to decide reversible steps itself and to come back only for destructive, outward-facing, credential or preference calls. A check the agent was told to make stands: the push is for questions nobody asked it to raise. Local patterns only, no model call.
 
 It pushes at most once per turn and five times per session, and fails open. A hotline reply that ends on `STATUS: … call_id=…` is left alone: the caller has already collected it, so anything done afterwards would not reach them. `AGENT_FRICTION_TURN_END=off` disables it. Codex sessions are ignored.
 
