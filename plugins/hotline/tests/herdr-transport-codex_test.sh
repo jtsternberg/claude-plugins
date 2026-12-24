@@ -115,6 +115,28 @@ wout=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" HERDR_STA
 [[ $wrc -eq 6 ]]
 check "submitted, idle, no STATUS → exit 6 STALLED (the protocol-not-followed case)" $? "rc=$wrc err=$(head -c 400 "$t/werr.txt")"
 
+# A finished codex turn (task_complete) with no STATUS stalls on the short ended
+# settle, not HOTLINE_STALL_SECONDS.
+t=$(new_env); codex_env "$t" prose
+out=$(dial "$t" "${CENV[@]}" -- --target "$t/target" --mode quick --prompt x --agent codex)
+CD=$(jq -r '.call_dir // empty' <<<"$out")
+wout=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" HERDR_STATE="$t/state" \
+       HERDR_STUB_AGENT_ANY=1 HERDR_STUB_STATUS=idle HOTLINE_POLL_SLEEP=0 HOTLINE_HERDR_WAIT_SLICE_MS=10 \
+       HOTLINE_STALL_SECONDS=40 HOTLINE_ENDED_STALL_SECONDS=6 \
+       bash "$SCRIPTS/wait-for-response.sh" "$CD" --timeout 30 2>"$t/werr.txt"); wrc=$?
+[[ $wrc -eq 6 ]] && grep -q 'HOTLINE_ENDED_STALL_SECONDS=6' "$CD/error.txt" \
+  && grep -q 'codex did it, no STATUS line' "$CD/error.txt"
+check "codex turn complete with no STATUS → exit 6 on the ended settle, quoting its last message" $? "rc=$wrc err=$(head -c 600 "$t/werr.txt")"
+
+t=$(new_env); codex_env "$t" lower
+out=$(dial "$t" "${CENV[@]}" -- --target "$t/target" --mode quick --prompt x --agent codex)
+CD=$(jq -r '.call_dir // empty' <<<"$out")
+wout=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" HERDR_STATE="$t/state" \
+       HERDR_STUB_AGENT_ANY=1 HERDR_STUB_STATUS=idle HOTLINE_POLL_SLEEP=0 HOTLINE_HERDR_WAIT_SLICE_MS=10 \
+       bash "$SCRIPTS/wait-for-response.sh" "$CD" --timeout 30 2>"$t/werr.txt"); wrc=$?
+[[ $wrc -eq 9 && "$(jq -r .status <<<"$wout")" == done && "$(jq -r .response <<<"$wout")" == "codex did it" ]]
+check "codex ending on 'STATUS: done call_id=<nonce>' → exit 9, class unknown" $? "rc=$wrc out=$wout err=$(head -c 400 "$t/werr.txt")"
+
 # ====================================================================
 # ===========================================================================
 echo "5. --headless --agent codex runs codex exec, same call-dir contract:"

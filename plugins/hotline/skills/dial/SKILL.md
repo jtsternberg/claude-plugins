@@ -133,7 +133,9 @@ in the environment of whatever wraps dial.sh (a flag wins over the env for the s
 word). Declare it on every dial, follow-ups included: the map is per call dir
 (`status_classes.txt`), and the waiter and the callee's caller notice both read it.
 An undeclared word that ends the callee's turn, on a line ending in `call_id=`,
-ends the wait on exit 9 with class `unknown` (see below); the callee's push notice
+ends the wait on exit 9 with class `unknown` (see below). That includes a word in
+any other case: `STATUS: done call_id=<nonce>` is not `DONE`, so it is class
+`unknown` rather than exit 0; the callee's push notice
 reports it the same way. A bare `STATUS: WORD` with no call_id is read as prose. Any STATUS line may carry free text before `call_id=`
 (`STATUS: NEEDS_OVERSEER merge PR 12 or hold? call_id=<nonce>`), which the response
 JSON returns as `.detail`; a non-built-in word also sets `.status`.
@@ -672,7 +674,12 @@ Exit codes that are not failures:
   sat unchanged for `HOTLINE_STALL_SECONDS` (default 600). While the transcript
   shows a background Bash/Monitor/Agent task the callee started and that has not
   finished, that window becomes `HOTLINE_BACKGROUND_STALL_SECONDS` (default 14400)
-  and `error.txt` names the task. It will not answer on its own. **Resume with a follow-up dial to the same target** — hotline
+  and `error.txt` names the task. When the transcript shows the turn itself ended
+  (an `end_turn` last message after your prompt; for Codex, `task_complete`) with
+  no WORK_IN_PROGRESS in that message, no background task open and no
+  `ScheduleWakeup`/`CronCreate` of its own, the window is the shorter
+  `HOTLINE_ENDED_STALL_SECONDS` (default 120), and `error.txt` quotes the callee's
+  last message, which may well hold a finished answer that skipped the STATUS. It will not answer on its own. **Resume with a follow-up dial to the same target** — hotline
   re-targets the same agent and the session continues with its context; tell it the
   last turn ended early and to finish. If it was only idle waiting on its own
   background work, re-run the wait on the same `CALL_DIR` instead. `error.txt` names
@@ -689,7 +696,8 @@ Exit codes that are not failures:
   session. A BLOCKED the callee later worked past (a later WORK_IN_PROGRESS or
   terminal STATUS) does not count, and neither does one written mid-turn.
 - **Exit 9 — the callee ended on a STATUS word this dial never declared.** Its
-  last STATUS, ending its turn, was a word in no class, on a line ending in
+  last STATUS, ending its turn, was a word in no class (an undeclared word, or
+  one in the wrong case such as `done`), on a line ending in
   `call_id=<nonce>`. The JSON carries `"class": "unknown"`, the raw word as
   `.status`, any `.detail`, and `.response` as on exit 0; the surface and session
   are left live, as on exit 7. Read the word: the callee follows a convention your
@@ -998,6 +1006,10 @@ above still does that:
   task open: launched after your prompt, no terminal `<task-notification>`, no
   `TaskStop` (default 14400; `0` turns this off). The wait's `--timeout` still
   bounds the call, so raise it to let this run.
+- **`HOTLINE_ENDED_STALL_SECONDS=<seconds>`** — the quiet window used instead
+  when the transcript shows the callee's turn ended with no STATUS for your nonce
+  and nothing of its own still running (see exit 6) (default 120; `0` turns this
+  off). `HOTLINE_STALL_SECONDS=0` turns it off too.
 - **`HOTLINE_HERDR_STALL_SETTLE=<seconds>`** — pause between the two settled reads
   that must both find the turn ended on an API error before the wait exits 6
   (default 5). Claude Code can auto-continue seconds after an error row.

@@ -307,13 +307,14 @@ fi
   # awaiting_review-class STATUS wins; a blocked-class one counts only as the last
   # STATUS with no terminal before it. Classes come from the call's
   # status_classes.txt (persist-call-meta.sh wrote the caller's declarations); an
-  # unknown word ends the call (class unknown) only as the last STATUS with a call_id. Free text between the word and the call_id is
+  # unknown word (any word in no class, lowercase `done` included) ends the call
+  # (class unknown) only as the last STATUS with a call_id. Free text between the word and the call_id is
   # taken only when the suffix is there: a bare line ending in text is prose.
   # shellcheck source=../../../scripts/status-classes.sh
   source "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/status-classes.sh"
   SC_FILE="$CALL_DIR/$HOTLINE_STATUS_FILE_NAME"
   STATUS_LINES=$(printf '%s\n' "$RESPONSE" \
-    | grep -oE '^STATUS: [A-Z][A-Z0-9_]*(( .*)? call_id=[^[:space:]]+)?[[:space:]]*$' || true)
+    | grep -oE "^STATUS: ${HOTLINE_STATUS_WORD_ERE}(( .*)? call_id=[^[:space:]]+)?[[:space:]]*\$" || true)
   FIRST_TERM=""; LAST_LINE=""; LAST_CLASS=""
   while IFS= read -r line; do
     [[ -n "$line" ]] || continue
@@ -327,8 +328,8 @@ fi
     [[ "$FIRST_CLASS" == awaiting_review ]] && MARKER=awaiting_review
   elif [[ "$LAST_CLASS" == blocked ]]; then
     MARKER=blocked; MARK_LINE=$LAST_LINE
-  elif [[ "$LAST_CLASS" == unknown && "$LAST_LINE" == *" call_id="* \
-          && "$LAST_LINE" != "STATUS: WORK_IN_PROGRESS"* ]]; then
+  elif [[ "$LAST_CLASS" == unknown && "$LAST_LINE" == *" call_id="* ]] \
+       && ! hotline_status_is_wip "$(awk '{print $2}' <<<"$LAST_LINE")"; then
     # A word in no class, on a line with the call_id suffix: its own ending (the
     # waiter's exit 9). A bare one may be prose and stays unread.
     MARKER=unknown; MARK_LINE=$LAST_LINE

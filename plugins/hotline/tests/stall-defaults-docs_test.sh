@@ -66,5 +66,20 @@ expect "README states the same background stall default (${BG})" "$README" \
 expect "error-recovery.md states the same background stall default (${BG})" "$RECOVERY" \
   "\`HOTLINE_BACKGROUND_STALL_SECONDS\` \(default ${BG}\)"
 
+ENDED=$(grep -oE 'HOTLINE_ENDED_STALL_SECONDS:-[0-9]+' "$SCRIPT" | head -1 | grep -oE '[0-9]+$')
+[[ -n "$ENDED" ]] && pass "wait-for-response.sh declares a numeric HOTLINE_ENDED_STALL_SECONDS default ($ENDED)" \
+  || fail "wait-for-response.sh declares a numeric HOTLINE_ENDED_STALL_SECONDS default"
+ENDED="${ENDED:-MISSING}"
+expect "script header states the same ended stall default (${ENDED})" "$SCRIPT" \
+  "HOTLINE_ENDED_STALL_SECONDS — herdr only \(default ${ENDED},"
+expect "dial/SKILL.md exit-6 entry states the same ended stall default (${ENDED})" "$SKILL" \
+  "\`HOTLINE_ENDED_STALL_SECONDS\` \(default ${ENDED}\)"
+expect "dial/SKILL.md knob list states the same ended stall default (${ENDED})" "$SKILL" \
+  "\(default ${ENDED}; \`0\` turns this$"
+expect "README states the same ended stall default (${ENDED})" "$README" \
+  "\`HOTLINE_ENDED_STALL_SECONDS\`, default ${ENDED}"
+expect "error-recovery.md states the same ended stall default (${ENDED})" "$RECOVERY" \
+  "\`HOTLINE_ENDED_STALL_SECONDS\` \(default ${ENDED}\)"
+
 echo "${PASS} passed, ${FAIL} failed"
 [[ $FAIL -eq 0 ]]

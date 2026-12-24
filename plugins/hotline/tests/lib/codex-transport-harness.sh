@@ -10,7 +10,7 @@ CODEX_PROCESS_STUB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/codex-process-
 # and an `agent prompt` that writes the callee's rollout the way codex would:
 # the typed prompt as a user message, then, unless told otherwise, a final answer
 # bracketed for the nonce it finds in that prompt.
-codex_env() {  # codex_env <scratch> [reply: done|none]
+codex_env() {  # codex_env <scratch> [reply: done|none|prose|lower]
   local t="$1" reply="${2:-done}"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$t/bin/codex"; chmod +x "$t/bin/codex"
   mkdir -p "$t/binsrc"; make_herdr_stub "$t/binsrc"; mv "$t/binsrc/herdr" "$t/bin/herdr-real"
@@ -30,6 +30,14 @@ if [[ "\$1 \${2:-}" == "agent prompt" && "\${HERDR_STUB_CODEX_NO_ROLLOUT:-}" != 
   jq -nc --arg t "\$4" '{type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text:\$t}]}}' >> "\$R"
   if [[ "$reply" == done ]]; then
     jq -nc --arg t "STATUS: WORK_IN_PROGRESS call_id=\$N"\$'\n\n'"codex did it"\$'\n\n'"STATUS: WORK_COMPLETE call_id=\$N" \
+      '{type:"response_item",payload:{type:"message",role:"assistant",phase:"final_answer",content:[{type:"output_text",text:\$t}]}}' >> "\$R"
+    jq -nc '{type:"event_msg",payload:{type:"task_complete"}}' >> "\$R"
+  elif [[ "$reply" == prose ]]; then
+    jq -nc --arg t "codex did it, no STATUS line" \
+      '{type:"response_item",payload:{type:"message",role:"assistant",phase:"final_answer",content:[{type:"output_text",text:\$t}]}}' >> "\$R"
+    jq -nc '{type:"event_msg",payload:{type:"task_complete"}}' >> "\$R"
+  elif [[ "$reply" == lower ]]; then
+    jq -nc --arg t "codex did it"\$'\n'"STATUS: done call_id=\$N" \
       '{type:"response_item",payload:{type:"message",role:"assistant",phase:"final_answer",content:[{type:"output_text",text:\$t}]}}' >> "\$R"
     jq -nc '{type:"event_msg",payload:{type:"task_complete"}}' >> "\$R"
   fi

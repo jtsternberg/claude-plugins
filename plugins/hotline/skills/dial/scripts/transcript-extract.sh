@@ -46,7 +46,8 @@
 #        answer before it can go on. Same JSON as exit 0 plus `"blocked": true`.
 #        → caller stops waiting and keeps the session live for the answer.
 #   15 — UNKNOWN STATUS: the callee ended its turn on a STATUS word in no class
-#        (one the caller never declared), on a line ending in call_id=<nonce>.
+#        (one the caller never declared, or any word not in UPPER_SNAKE, such as
+#        `done`), on a line ending in call_id=<nonce>.
 #        Same JSON as exit 0 plus `"class": "unknown"`, `"status": "<WORD>"` and any
 #        detail, under the same last-STATUS and end_turn rules as BLOCKED, so a new
 #        convention wakes the caller instead of reading as a long turn.
@@ -188,7 +189,7 @@ PARSED=$(jq -s -c --arg nonce "$NONCE" '
   ("CALL_ID: " + $nonce) as $tag
   | ("call_id=" + $nonce) as $stag
   # A STATUS line naming our nonce, free text allowed before the call_id.
-  | ("(^|\n)STATUS: [A-Z][A-Z0-9_]*( [^\n]*)? " + $stag) as $sline
+  | ("(^|\n)STATUS: [A-Za-z][A-Za-z0-9_]*( [^\n]*)? " + $stag) as $sline
   # (1) a genuine user record carrying the nonce — an idle-REPL send, or a
   #     queued follow-up flushed after the busy turn ended (delivery path (b)).
   | (map(.type == "user"
@@ -269,7 +270,7 @@ PARSED=$(jq -s -c --arg nonce "$NONCE" '
                       else .message.id == $la.message.id end)
              | [.message.content[]? | select(.type == "text") | .text] | join("\n") ]
            | join("\n")
-           | test("(^|\n)STATUS: [A-Z][A-Z0-9_]*( [^\n]*)? " + $stag + "[[:space:]]*($|\n)"))
+           | test("(^|\n)STATUS: [A-Za-z][A-Za-z0-9_]*( [^\n]*)? " + $stag + "[[:space:]]*($|\n)"))
      end) as $status_end
   | if $ui == null then
       {submitted: false, session_id: "", text: "", preempt: "", status_end: false}
@@ -326,10 +327,10 @@ if printf '%s\n' "$TEXT" | grep -qE "$TERM_RE"; then
   RESOLVED_LINE=$(printf '%s\n' "$TEXT" | grep -oE "$TERM_RE" | head -1)
 elif [[ "$STATUS_END" == "true" ]] \
   && LAST_STATUS=$(printf '%s\n' "$TEXT" \
-       | grep -oE "^STATUS: [A-Z][A-Z0-9_]*( .*)? call_id=${NONCE}[[:space:]]*$" | tail -1) \
+       | grep -oE "^STATUS: ${HOTLINE_STATUS_WORD_ERE}( .*)? call_id=${NONCE}[[:space:]]*$" | tail -1) \
   && LAST_WORD=$(awk '{print $2}' <<<"$LAST_STATUS") \
   && { [[ "$LAST_WORD" =~ ^(${BLK_WORDS})$ ]] \
-       || [[ "$LAST_WORD" != WORK_IN_PROGRESS && "$(hotline_status_class "$LAST_WORD" "$SC_FILE")" == unknown ]]; }; then
+       || { ! hotline_status_is_wip "$LAST_WORD" && [[ "$(hotline_status_class "$LAST_WORD" "$SC_FILE")" == unknown ]]; }; }; then
   # The turn ended on a blocked word, or on one in no class (exit 15).
   RESOLVED_LINE=$LAST_STATUS
 else
@@ -352,12 +353,12 @@ DETAIL=$(hotline_status_detail "$RESOLVED_LINE")
 # (where it is the last STATUS) it is where the body ends.
 BODY=$(printf '%s\n' "$TEXT" | awk -v nonce="$NONCE" -v rclass="$RESOLVED_CLASS" -v rword="$RESOLVED" -v tw="$TERM_WORDS" -v bw="$BLK_WORDS" '
   BEGIN {
-    wip  = "^STATUS: WORK_IN_PROGRESS( .*)? call_id=" nonce "[[:space:]]*$"
+    wip  = tolower("^STATUS: WORK_IN_PROGRESS( .*)? call_id=" nonce "[[:space:]]*$")
     term = "^STATUS: (" tw ")( .*)? call_id=" nonce "[[:space:]]*$"
     blk  = "^STATUS: (" bw ")( .*)? call_id=" nonce "[[:space:]]*$"
     unk  = "^STATUS: " rword "( .*)? call_id=" nonce "[[:space:]]*$"
   }
-  $0 ~ wip  { n=0; delete L; next }
+  tolower($0) ~ wip { n=0; delete L; next }
   $0 ~ term { stop=1; exit }
   $0 ~ blk  { if (rclass == "blocked") kept = n; next }
   rclass == "unknown" && $0 ~ unk { kept = n; next }

@@ -104,7 +104,10 @@
 #       assistant row after our prompt is an API-error row (`isApiErrorMessage`), or
 #       the transcript has not grown for HOTLINE_STALL_SECONDS while settled — or, when
 #       the callee has a background task of its own still open, for the longer
-#       HOTLINE_BACKGROUND_STALL_SECONDS. Nothing
+#       HOTLINE_BACKGROUND_STALL_SECONDS — or, when the transcript shows the turn
+#       itself ended (turn_ended_off_protocol) with nothing of its own running,
+#       for the shorter HOTLINE_ENDED_STALL_SECONDS, and error.txt then quotes the
+#       callee's last message. Nothing
 #       is coming without a nudge, so error.txt names the condition and the resume
 #       move: a follow-up dial into the same target re-targets the same agent and
 #       continues its session. Left live and marked RESUMABLE like 5.
@@ -119,7 +122,8 @@
 #       the callee's own words. Not 0, because callers read 0 as "work done".
 #   9 — UNKNOWN STATUS (every transport): the callee ended its turn on a STATUS
 #       word in no class — neither a built-in nor one the dial declared with
-#       --status-class — on a line ending in call_id=<nonce>. Delivered and left
+#       --status-class, and words in any case count (`done` is unknown, not DONE)
+#       — on a line ending in call_id=<nonce>. Delivered and left
 #       LIVE exactly as exit 7, with `"class": "unknown"`, the raw word as
 #       `.status`, and any `.detail`. Read the word: the callee follows a
 #       convention this dial did not declare. Declare it (--status-class WORD=class)
@@ -219,6 +223,14 @@
 #     The wait's own --timeout still applies, so a wait meant to outlast the default
 #     1800s needs a larger one. Codex rollouts carry no such signal; codex callees
 #     keep the plain window.
+#   HOTLINE_ENDED_STALL_SECONDS — herdr only (default 120, same tick accounting):
+#     the quiet window that replaces HOTLINE_STALL_SECONDS when the transcript
+#     shows the callee's turn ENDED (end_turn last, after our prompt; Codex:
+#     task_complete) with no STATUS for us, no WORK_IN_PROGRESS in the ending
+#     message, no background task open and no ScheduleWakeup/CronCreate. A
+#     callee that skipped the protocol used to cost the caller the full 600s
+#     (seen live 2026-12-23, a GLM callee on a remote host). 0 turns it off, as
+#     does HOTLINE_STALL_SECONDS=0.
 #   HOTLINE_HERDR_STALL_SETTLE — herdr only: seconds between the two settled reads
 #     that must both find the turn ended on an API error before the wait exits 6
 #     (default 5). Claude Code sometimes auto-continues after an error row, writing
@@ -268,6 +280,7 @@ PREEMPT_GRACE="${HOTLINE_PREEMPT_GRACE:-180}"
 STALL_SECONDS="${HOTLINE_STALL_SECONDS:-600}"
 STALL_SETTLE="${HOTLINE_HERDR_STALL_SETTLE:-5}"
 BG_STALL_SECONDS="${HOTLINE_BACKGROUND_STALL_SECONDS:-14400}"
+ENDED_STALL_SECONDS="${HOTLINE_ENDED_STALL_SECONDS:-120}"
 # The least the settle is charged to the budget, in whole ticks: `date +%s` reads a
 # sub-second sleep as 0s, and an uncharged settle lets a flapping callee stretch
 # the wait far past --timeout.
@@ -461,9 +474,9 @@ follow_up_started() {  # $1 = next nonce  $2 = transcript path or ""  $3 = scree
         (.type == "user" and ((.message.content | tostring) | contains($tag)))
         or (.type == "assistant" and ((.isSidechain // false) != true)
             and (([.message.content[]? | select(.type == "text") | .text] | join("\n"))
-                 | test("(^|\n)STATUS: [A-Z][A-Z0-9_]*( [^\n]*)? " + $stag + "\\b"))))' "$2" >/dev/null 2>&1
+                 | test("(^|\n)STATUS: [A-Za-z][A-Za-z0-9_]*( [^\n]*)? " + $stag + "\\b"))))' "$2" >/dev/null 2>&1
   else
-    printf '%s\n' "$3" | grep -Eq "STATUS: [A-Z][A-Z0-9_]*( .*)? ${stag}([^A-Za-z0-9_-]|\$)"
+    printf '%s\n' "$3" | grep -Eq "STATUS: ${HOTLINE_STATUS_WORD_ERE}( .*)? ${stag}([^A-Za-z0-9_-]|\$)"
   fi
 }
 superseded_exit() {  # $1 = transcript path or ""  $2 = screen text (screen path only)
@@ -783,6 +796,47 @@ if $HERDR_MODE; then
         end' "$1" 2>/dev/null || true
   }
 
+  # Did the callee's turn END off-protocol? True when, after our prompt, the last
+  # row is an end_turn assistant message (not an API-error row), that message
+  # carries no WORK_IN_PROGRESS for our nonce in any case (a callee that says it
+  # is still going and ends its turn is waiting on something), and the callee
+  # scheduled no wake of its own (ScheduleWakeup / CronCreate). A STATUS it did
+  # write already resolved in the extractor, so reaching here means none did.
+  # Prints {"text": <the ending message>} when true, nothing otherwise. The
+  # background-task half of "waiting on its own work" is open_background_task.
+  turn_ended_off_protocol() {  # <transcript>
+    jq -Rcn --arg n "$CALL_ID" '
+      def txt: [.message.content[]? | select(.type == "text") | .text] | join("\n");
+      [inputs | fromjson? | select(type == "object" and .isSidechain != true
+                                   and (.type == "user" or .type == "assistant")
+                                   and (.isMeta // false) != true)] as $r
+      | ([range(0; $r | length) | select($r[.].type == "user" and (($r[.] | tostring) | contains($n)))] | first) as $p
+      | if $p == null then empty else
+          $r[$p + 1:] as $after
+          | ($after | last) as $la
+          | if $la == null or $la.type != "assistant" or ($la.isApiErrorMessage // false)
+               or (($la.message.stop_reason // "") != "end_turn") then empty
+            elif any($after[] | select(.type == "assistant") | .message.content[]?;
+                     .type == "tool_use" and (.name == "ScheduleWakeup" or .name == "CronCreate")) then empty
+            else
+              ([$after[] | select(.type == "assistant")
+                         | select(if $la.message.id == null then . == $la else .message.id == $la.message.id end)
+                         | txt] | join("\n")) as $t
+              | if ($t | ascii_downcase | test("(^|\n)status: work_in_progress( [^\n]*)? call_id=" + ($n | ascii_downcase) + "[[:space:]]*($|\n)"))
+                then empty else {text: $t} end
+            end
+        end' "$1" 2>/dev/null || true
+  }
+
+  # BG_OPEN_ID for this transcript size (see open_background_task). Codex rollouts
+  # carry no task signal, so a codex callee never has one.
+  refresh_bg_open() {  # <transcript> <size>
+    [[ "$AGENT_KIND" == "codex" ]] && { BG_OPEN_ID=""; return 0; }
+    [[ "$2" == "$BG_CHECKED_SIZE" ]] && return 0
+    BG_CHECKED_SIZE="$2"
+    BG_OPEN_ID=$(open_background_task "$1")
+  }
+
   # The bytes the callee has written: its transcript plus, locally, its subagents'
   # transcripts beside it. A callee that ended its turn to wait on its own Agent
   # subagents sits `idle` with a flat main transcript while they work; only their
@@ -819,13 +873,17 @@ if $HERDR_MODE; then
     turn_ended_on_api_error "$1"
   }
 
-  report_stalled() {  # report_stalled <condition sentence>
+  report_stalled() {  # report_stalled <condition sentence> [<the callee's last message>]
     local target
     target=$(cat "$CALL_DIR/cwd.txt" 2>/dev/null || echo "<the same target>")
     {
       echo "herdr agent $AGENT is STALLED: $1 Its transcript carries no terminal STATUS for call_id=$CALL_ID, so no answer is coming without a nudge — this is not a timeout."
       echo "Resume: send a follow-up dial to the same target ($target). hotline re-targets agent $AGENT and the callee continues its session with its context intact — tell it its last turn ended early and to finish and emit its STATUS."
       echo "Look first: \`${HERDR_HOP}herdr agent attach $AGENT\` · transcript $TRANSCRIPT_PATH. Nothing was sent by this script; if the callee is only idle waiting on its own background work, re-run this script on the same call_dir to keep waiting with a fresh ${TIMEOUT}s budget."
+      if [[ -n "${2:-}" ]]; then
+        echo "Its last message (no recognised STATUS; the work may well be done — read it before re-dialing):"
+        printf '%s\n' "${2:0:4000}"
+      fi
     } > "$CALL_DIR/error.txt"
     record_waiter_timeout "mode=herdr settle=stalled"
     touch "$CALL_DIR/done"
@@ -858,6 +916,8 @@ if $HERDR_MODE; then
   API_CHECKED_SIZE=-1
   BG_CHECKED_SIZE=-1
   BG_OPEN_ID=""
+  ENDED_CHECKED_SIZE=-1
+  ENDED_JSON=""
   # Grace-window state, as in cmux mode: -1 = no preempting prompt seen yet.
   H_PREEMPT_SEEN_AT=-1
   H_PREEMPT_TEXT=""
@@ -1088,16 +1148,31 @@ if $HERDR_MODE; then
           API_CHECKED_SIZE=-1
         fi
       fi
+      # The turn visibly ENDED with no STATUS for us and nothing of its own still
+      # running: no answer is coming, so the short ended settle applies instead of
+      # the plain window. The settle (not zero) leaves room for a Claude Code
+      # auto-continue and for subagent files still growing.
+      if [[ "$STALL_SECONDS" -gt 0 && "$ENDED_STALL_SECONDS" -gt 0 ]] \
+         && [[ $((H_ELAPSED - QUIET_SINCE)) -ge "$ENDED_STALL_SECONDS" ]]; then
+        if [[ "$T_SIZE" != "$ENDED_CHECKED_SIZE" ]]; then
+          ENDED_CHECKED_SIZE="$T_SIZE"
+          ENDED_JSON=$(turn_ended_off_protocol "$LIVE_TRANSCRIPT")
+        fi
+        if [[ -n "$ENDED_JSON" ]]; then
+          refresh_bg_open "$LIVE_TRANSCRIPT" "$T_SIZE"
+          if [[ -z "$BG_OPEN_ID" ]]; then
+            report_stalled "its turn ended (end_turn) with no STATUS for this call, nothing of its own is running, and herdr has reported it '$GATE_STATE' with an unchanged transcript for $((H_ELAPSED - QUIET_SINCE))s (HOTLINE_ENDED_STALL_SECONDS=$ENDED_STALL_SECONDS)." \
+              "$(jq -r '.text' <<<"$ENDED_JSON")"
+          fi
+        fi
+      fi
       if [[ "$STALL_SECONDS" -gt 0 && $((H_ELAPSED - QUIET_SINCE)) -ge "$STALL_SECONDS" ]]; then
         # A callee waiting on its own background task looks exactly like a dead turn
         # from here, so an open task extends the quiet window to its own, longer
         # budget. A codex rollout is normalized to messages only and carries no such
         # task, so codex keeps the plain window. Cached per transcript size: the
         # quiet window is by definition a run of polls over an unchanged file.
-        if [[ "$BG_STALL_SECONDS" -gt 0 && "$AGENT_KIND" != "codex" && "$T_SIZE" != "$BG_CHECKED_SIZE" ]]; then
-          BG_CHECKED_SIZE="$T_SIZE"
-          BG_OPEN_ID=$(open_background_task "$LIVE_TRANSCRIPT")
-        fi
+        [[ "$BG_STALL_SECONDS" -gt 0 ]] && refresh_bg_open "$LIVE_TRANSCRIPT" "$T_SIZE"
         if [[ "$BG_STALL_SECONDS" -gt 0 && "$AGENT_KIND" != "codex" && -n "$BG_OPEN_ID" ]]; then
           if [[ $((H_ELAPSED - QUIET_SINCE)) -ge "$BG_STALL_SECONDS" ]]; then
             report_stalled "herdr has reported it '$GATE_STATE' with an unchanged transcript for $((H_ELAPSED - QUIET_SINCE))s while it waited on background task $BG_OPEN_ID (HOTLINE_BACKGROUND_STALL_SECONDS=$BG_STALL_SECONDS)."
@@ -1668,7 +1743,7 @@ if $CMUX_MODE; then
     # terminal STATUS that comes after them.
     #
     # Trim everything before the matched STATUS for the comparison value.
-    STATUS_RE="STATUS: [A-Z][A-Z0-9_]*${STATUS_TEXT_AWK}${STATUS_TAIL_AWK}"
+    STATUS_RE="STATUS: ${HOTLINE_STATUS_WORD_ERE}${STATUS_TEXT_AWK}${STATUS_TAIL_AWK}"
     LATEST_STATUS=$(echo "$CLEAN" | awk -v re="$STATUS_RE" '
       match($0, re) {
         s=substr($0, RSTART)
@@ -1677,7 +1752,7 @@ if $CMUX_MODE; then
       END {print s}
     ')
 
-    if [[ -z "$LATEST_STATUS" || "$LATEST_STATUS" =~ ^STATUS:\ WORK_IN_PROGRESS ]]; then
+    if [[ -z "$LATEST_STATUS" ]] || hotline_status_is_wip "$(awk '{print $2}' <<<"$LATEST_STATUS")"; then
       superseded_exit "" "$CLEAN"
       continue
     fi

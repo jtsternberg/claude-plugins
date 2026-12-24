@@ -637,6 +637,48 @@ bash "$SCRIPT" "$F" "$NONCE" >/dev/null 2>&1; RC=$?
   || fail "a quoted BLOCKED does not resolve (exit 10)" "got exit $RC"
 rm -f "$F"
 
+# Case 39: a STATUS word in any case ending the turn on our nonce is an unknown
+# ending (exit 15), never a silent "still working". Seen live: a GLM callee ended
+# on `STATUS: done call_id=<nonce>` and the herdr wait sat out the stall window.
+F=$(mkf "$USER_NONCE
+$(arec "STATUS: WORK_IN_PROGRESS call_id=$NONCE
+fixed the bug
+STATUS: done call_id=$NONCE")")
+OUT=$(bash "$SCRIPT" "$F" "$NONCE" 2>&1); RC=$?
+[[ $RC -eq 15 && "$(jq -r '.class' <<<"$OUT")" == "unknown" && "$(jq -r '.status' <<<"$OUT")" == "done" \
+   && "$(jq -r '.response' <<<"$OUT")" == "fixed the bug" ]] \
+  && pass "a lowercase 'STATUS: done call_id=' ending the turn → exit 15, class unknown, raw word, body" \
+  || fail "a lowercase 'STATUS: done call_id=' ending the turn → exit 15" "rc=$RC out=$OUT"
+rm -f "$F"
+F=$(mkf "$USER_NONCE
+$(arec "all merged
+STATUS: Shipped PR 12 call_id=$NONCE")")
+OUT=$(bash "$SCRIPT" "$F" "$NONCE" 2>&1); RC=$?
+[[ $RC -eq 15 && "$(jq -r '.status' <<<"$OUT")" == "Shipped" && "$(jq -r '.detail' <<<"$OUT")" == "PR 12" ]] \
+  && pass "a mixed-case word with free text → exit 15 with word and detail" \
+  || fail "a mixed-case word with free text → exit 15" "rc=$RC out=$OUT"
+rm -f "$F"
+F=$(mkf "$USER_NONCE
+$(arec "still building
+STATUS: work_in_progress call_id=$NONCE")")
+bash "$SCRIPT" "$F" "$NONCE" >/dev/null 2>&1; RC=$?
+[[ $RC -eq 10 ]] && pass "a lowercase work_in_progress is not an ending (exit 10)" \
+  || fail "a lowercase work_in_progress is not an ending" "rc=$RC"
+rm -f "$F"
+F=$(mkf "$USER_NONCE
+$(arec "fixed it
+STATUS: done")")
+bash "$SCRIPT" "$F" "$NONCE" >/dev/null 2>&1; RC=$?
+[[ $RC -eq 10 ]] && pass "a lowercase word with no call_id is prose (exit 10)" \
+  || fail "a lowercase word with no call_id is prose" "rc=$RC"
+rm -f "$F"
+F=$(mkf "$USER_NONCE
+$(jq -nc --arg t "STATUS: done call_id=$NONCE" '{type:"assistant",isSidechain:false,sessionId:"sess-1",message:{id:"m1",stop_reason:"tool_use",content:[{type:"text",text:$t},{type:"tool_use",id:"t",name:"Read",input:{}}]}}')")
+bash "$SCRIPT" "$F" "$NONCE" >/dev/null 2>&1; RC=$?
+[[ $RC -eq 10 ]] && pass "a lowercase word mid-turn (tool_use) → exit 10" \
+  || fail "a lowercase word mid-turn → exit 10" "rc=$RC"
+rm -f "$F"
+
 echo ""
 echo "transcript-extract: $PASS passed, $FAIL failed"
 if [[ $FAIL -gt 0 ]]; then printf '  - %s\n' "${FAILED[@]}"; exit 1; fi

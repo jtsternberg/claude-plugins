@@ -489,7 +489,12 @@ would be a lie they discover hours later. Report `.detail` and `.recovery` as-is
   background task the callee launched (Bash, Monitor, async Agent) that has no
   terminal `<task-notification>` or `TaskStop`, the window is
   `HOTLINE_BACKGROUND_STALL_SECONDS` (default 14400) instead and `error.txt` says
-  `waited on background task <id>`; `0` disables that carve-out.
+  `waited on background task <id>`; `0` disables that carve-out. If the transcript
+  shows the turn itself ended (`end_turn` last after your prompt; Codex
+  `task_complete`) with no WORK_IN_PROGRESS in that message, no task open and no
+  `ScheduleWakeup`/`CronCreate`, the window is
+  `HOTLINE_ENDED_STALL_SECONDS` (default 120) and `error.txt` quotes the callee's last message: read it first,
+  since the work may be finished with only the STATUS line missing.
 - **Resume with a follow-up dial to the same target.** hotline re-targets the same
   agent (name in `<call_dir>/herdr_agent.txt`) and the session continues with its
   context intact. Say its last turn ended early and ask it to finish and emit its

@@ -16,12 +16,22 @@
 # ending a turn on a call_id line, the waiter returns it on exit 9, and
 # notify-caller notifies it.
 # WORK_IN_PROGRESS is the body-start marker, not an ending, and takes no class.
+# Readers accept a word in ANY case (HOTLINE_STATUS_WORD_ERE): an off-protocol
+# `STATUS: done call_id=<nonce>` is class unknown (the map is UPPER_SNAKE), so it
+# wakes the caller instead of reading as "still working". Seen live 2026-12-23: a
+# GLM callee ended that way and its herdr wait sat out the 600s stall window.
 #
 # Sourced, never run. No associative arrays: macOS ships bash 3.2. Every function
 # returns 0 on its normal paths, because its callers run under set -euo pipefail.
 # =============================================================================
 
 HOTLINE_STATUS_FILE_NAME="status_classes.txt"
+HOTLINE_STATUS_WORD_ERE='[A-Za-z][A-Za-z0-9_]*'
+
+# $1 = word → 0 when it is the body-start marker, in any case.
+hotline_status_is_wip() {
+  [[ "$(printf '%s' "${1:-}" | tr '[:lower:]' '[:upper:]')" == WORK_IN_PROGRESS ]]
+}
 
 hotline_status_builtins() {
   printf '%s\n' DONE=done WORK_COMPLETE=done OUT_OF_SCOPE=out_of_scope \
@@ -79,7 +89,7 @@ hotline_status_words() {
 
 # $1 = a STATUS line → the free text between its word and its call_id suffix.
 hotline_status_detail() {
-  printf '%s' "$1" | sed -E 's/[[:space:]]+$//; s/^STATUS: [A-Z][A-Z0-9_]* ?//; s/ ?call_id=[^[:space:]]+$//'
+  printf '%s' "$1" | sed -E 's/[[:space:]]+$//; s/^STATUS: [A-Za-z][A-Za-z0-9_]* ?//; s/ ?call_id=[^[:space:]]+$//'
 }
 
 # $1 = resolving word, $2 = its detail → the JSON keys every response payload adds:

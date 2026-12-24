@@ -1112,6 +1112,29 @@ else
 fi
 rm -rf "$HBV" "$CDBV" "$SDBV"
 
+# A lowercase word on our nonce off the screen is an unknown ending too.
+BW=$(setup_await_call '{"type":"user","isSidechain":false,"sessionId":"sess-tcm","message":{"content":"unused"}}')
+HBW=${BW%%|*}; rBW=${BW#*|}; CDBW=${rBW%%|*}; rBWb=${rBW#*|}; SDBW=${rBWb%%|*}; LOGBW=${rBWb#*|}
+rm -f "$CDBW/session_id.txt"
+{
+  echo '#!/usr/bin/env bash'
+  echo 'if [[ "$1" == "read-screen" ]]; then'
+  echo "  printf '%s\\n' 'STATUS: WORK_IN_PROGRESS call_id=$TNONCE' 'fixed it.' '⏺ STATUS: done call_id=$TNONCE'"
+  echo 'fi'
+  echo 'exit 0'
+} > "$SDBW/cmux"
+set +e
+OUTBW=$(HOME="$HBW" PATH="$SDBW:$PATH" HOTLINE_POLL_SLEEP=0 bash "$DIAL_SCRIPTS/wait-for-response.sh" "$CDBW" --timeout 20 --submit-deadline 4 2>/dev/null)
+RCBW=$?
+set -e
+if [[ $RCBW -eq 9 && "$(jq -r '.class // empty' <<<"$OUTBW")" == "unknown" && "$(jq -r '.status // empty' <<<"$OUTBW")" == "done" \
+      && "$(jq -r .response <<<"$OUTBW")" == *"fixed it."* ]]; then
+  pass "scrape fallback: a lowercase word on our nonce → exit 9, class unknown"
+else
+  fail "scrape fallback: a lowercase word on our nonce → exit 9" "rc=$RCBW out=$OUTBW"
+fi
+rm -rf "$HBW" "$CDBW" "$SDBW"
+
 BN=$(setup_await_call '{"type":"user","isSidechain":false,"sessionId":"sess-tcm","message":{"content":"unused"}}')
 HBN=${BN%%|*}; rBN=${BN#*|}; CDBN=${rBN%%|*}; rBNb=${rBN#*|}; SDBN=${rBNb%%|*}; LOGBN=${rBNb#*|}
 rm -f "$CDBN/session_id.txt"
