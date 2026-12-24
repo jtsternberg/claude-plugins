@@ -190,6 +190,48 @@ def local_clock(stamp):
     return f"{datetime.fromisoformat(stamp.replace('Z', '+00:00')).astimezone():%H:%M}"
 
 
+def now_utc():
+    """The current time; tests patch this seam."""
+    return datetime.now(timezone.utc)
+
+
+def reset_label(stamp, now=None):
+    """A reset as a model can't misread it: 12-hour local time with the zone, plus the day
+    when it is not today and the date when it is a week or more out."""
+    if not stamp:
+        return "n/a"
+    when = datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone()
+    today = (now or now_utc()).astimezone().date()
+    clock = f"{when.hour % 12 or 12}:{when:%M %p} {when:%Z}".strip()
+    days = (when.date() - today).days
+    if days == 0:
+        return clock
+    if 0 < days < 6:
+        return f"{when:%a} {clock}"
+    return f"{when:%a %b} {when.day} {clock}"
+
+
+def pct(value):
+    """A percent figure with at most one decimal and no trailing .0."""
+    return f"{round(value, 1):g}"
+
+
+def used_left(percent):
+    """'3% used, 97% left': a bare percent was read as the amount left."""
+    return f"{pct(percent)}% used, {pct(max(0.0, 100 - percent))}% left"
+
+
+def time_left(minutes):
+    """'in 3m' / 'in 4h 0m' / 'in 2d 23h', or '' when unknown or past."""
+    if minutes is None or minutes < 0:
+        return ""
+    if minutes < 60:
+        return f"in {minutes}m"
+    if minutes < 24 * 60:
+        return f"in {minutes // 60}h {minutes % 60}m"
+    return f"in {minutes // 1440}d {minutes % 1440 // 60}h"
+
+
 def resume_cron(stamp, pad_minutes=2):
     """Build a one-shot local-time cron expression for just after a reset timestamp."""
     if not stamp:
@@ -228,6 +270,7 @@ def quota_report(oauth):
             "percent": raw["percent"],
             "resets_at": raw.get("resets_at"),
             "resets_local": local_clock(raw.get("resets_at")),
+            "resets_label": reset_label(raw.get("resets_at")),
             "minutes_to_reset": minutes_until(raw.get("resets_at")),
             "resume_cron": resume_cron(raw.get("resets_at")),
             "wake_at": wake_clock(raw.get("resets_at")),
@@ -546,7 +589,7 @@ def build_actions(context, quota, armed=None, model=None):
         verb = {"notice": "Context past notice threshold",
                 "wrap_up": "Context nearly full",
                 "stop": "Context effectively full"}[context["level"]]
-        actions.append(f"{verb} ({context['percent']}% of {context['limit']:,}): "
+        actions.append(f"{verb} ({used_left(context['percent'])} of {context['limit']:,}): "
                        "finish the current step, then hand off to a fresh session: use the "
                        "`handoff` skill if it is installed, otherwise leave the user a brief "
                        "summary in chat to start the new session from.")
@@ -556,19 +599,19 @@ def build_actions(context, quota, armed=None, model=None):
         if not bucket.get("applies", True):
             if model:
                 notes.append(
-                    f"{bucket['label']} quota at {bucket['percent']}% DOES NOT APPLY to this "
-                    f"session: that bucket meters {bucket['scope_model']} only and this session "
+                    f"{bucket['label']} quota {used_left(bucket['percent'])} DOES NOT APPLY to "
+                    f"this session: that bucket meters {bucket['scope_model']} only and this session "
                     f"is running {model}. Ignore it and keep working - it is not a reason to "
                     "stop or pause.")
             continue
         minutes = bucket["minutes_to_reset"]
-        when = f"{bucket['resets_local']}" + (f" (in {minutes // 60}h {minutes % 60}m)"
-                                              if minutes is not None else "")
-        head = f"{bucket['label']} quota at {bucket['percent']}%"
+        left = time_left(minutes)
+        when = bucket["resets_label"] + (f" ({left})" if left else "")
+        head = f"{bucket['label']} quota {used_left(bucket['percent'])}"
         if not stop_work_enabled() or bucket["level"] == "notice":
             actions.append(keep_working_action(head, when, bucket, armed))
         elif minutes is not None and minutes <= RESET_SOON_MINUTES:
-            actions.append(f"{head} but refills in {minutes}m at {bucket['resets_local']}: "
+            actions.append(f"{head}, but refills in {minutes}m at {bucket['resets_label']}: "
                            "pause here and resume after the reset.")
         elif bucket["resume_cron"]:
             restart = (f"schedule the restart in this session with CronCreate (cron "
@@ -708,6 +751,11 @@ def bar(percent, width=24):
     return "[" + "#" * filled + "-" * (width - filled) + "]"
 
 
+def level_tag(level):
+    """The level as printed: 'ok' alone was read as a cue to act on the figures beside it."""
+    return "ok, no action needed" if level == "ok" else level
+
+
 def render_full(report):
     """Print the long human-readable report."""
     lines = []
@@ -716,21 +764,18 @@ def render_full(report):
         plan = " / ".join(filter(None, [quota["plan"], quota["tier"]]))
         lines.append(f"Quota{f' ({plan})' if plan else ''}")
         for bucket in quota["buckets"]:
-            minutes = bucket["minutes_to_reset"]
-            when = bucket["resets_local"]
-            if minutes is not None and minutes >= 0:
-                when += f" (in {minutes // 60}h {minutes % 60}m)" if minutes >= 60 \
-                    else f" (in {minutes}m)"
+            left = time_left(bucket["minutes_to_reset"])
+            when = bucket["resets_label"] + (f" ({left})" if left else "")
             flags = "" if bucket.get("applies", True) \
                 else f"  ({bucket['scope_model']} only - not this session)"
             lines.append(f"  {bucket['label']:<22} {bar(bucket['percent'])} "
-                         f"{bucket['percent']:>5.1f}%  resets {when}{flags}")
+                         f"{used_left(bucket['percent'])}  resets {when}{flags}")
 
     context = report["context"]
     if context:
         parts = context["breakdown"]
         lines += ["", f"Context window ({context['model'] or 'unknown model'})",
-                  f"  {'used':<22} {bar(context['percent'])} {context['percent']:>5.1f}%  "
+                  f"  {'used':<22} {bar(context['percent'])} {used_left(context['percent'])}  "
                   f"{context['tokens']:,} / {context['limit']:,}",
                   f"  free {context['remaining']:,} tokens   "
                   f"cache-read {parts['cache_read']:,}, "
@@ -738,7 +783,7 @@ def render_full(report):
                   f"fresh input {parts['input']:,}",
                   f"  session {context['session']}"]
 
-    lines += ["", f"Verdict: {report['level']}"]
+    lines += ["", f"Verdict: {level_tag(report['level'])}"]
     lines += [f"  - {action}" for action in report["actions"]]
     lines += [f"  - ignore: {note}" for note in report.get("notes", [])]
     lines += [f"! {error}" for error in report["errors"]]
@@ -750,13 +795,14 @@ def render_brief(report):
     parts = []
     session = (report["quota"] or {}).get("session")
     if session:
-        parts.append(f"5h quota {session['percent']}% (resets {session['resets_local']})")
+        parts.append(f"5h quota {used_left(session['percent'])} "
+                     f"(resets {session['resets_label']})")
     context = report["context"]
     if context:
-        parts.append(f"context {context['percent']}% of {context['limit']:,}")
+        parts.append(f"context {used_left(context['percent'])} of {context['limit']:,}")
     if not parts:
         parts.append("no readings")
-    print(f"runway [{report['level']}]: " + " | ".join(parts))
+    print(f"runway [{level_tag(report['level'])}]: " + " | ".join(parts))
     for action in report["actions"]:
         print(f"runway ACTION: {action}")
     for note in report.get("notes", []):

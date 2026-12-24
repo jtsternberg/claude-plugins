@@ -400,6 +400,120 @@ class ResumeCron(Sandboxed):
         self.assertIsNone(rw.resume_cron(None))
 
 
+class PlainText(Sandboxed):
+    """Every figure a model reads says used and left, and every reset says its zone and day.
+
+    A model read `5h quota 3% (resets 23:00)` as 3% left and the reset as 23:00 UTC.
+    """
+
+    NOW = datetime(2026, 12, 23, 15, 0, tzinfo=timezone.utc)  # Wed 10:00 AM EST
+
+    def setUp(self):
+        super().setUp()
+        self.set_tz("America/New_York")
+
+    def set_tz(self, zone):
+        previous = os.environ.get("TZ")
+        os.environ["TZ"] = zone
+        time.tzset()
+
+        def restore():
+            if previous is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = previous
+            time.tzset()
+        self.addCleanup(restore)
+
+    def brief(self, report):
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            rw.render_brief({"actions": [], "notes": [], "errors": [], **report})
+        return out.getvalue()
+
+    @staticmethod
+    def session(percent=3, label="11:00 PM EST"):
+        return {"label": "session", "group": "session", "percent": percent,
+                "resets_label": label}
+
+    def test_a_reset_today_is_a_12_hour_clock_with_its_zone(self):
+        self.assertEqual(rw.reset_label("2026-12-24T04:00:00Z", self.NOW), "11:00 PM EST")
+
+    def test_a_reset_on_another_day_names_the_day(self):
+        self.assertEqual(rw.reset_label("2026-12-26T14:00:00Z", self.NOW), "Sat 9:00 AM EST")
+
+    def test_a_reset_a_week_out_names_the_date_too(self):
+        self.assertEqual(rw.reset_label("2026-12-30T14:00:00Z", self.NOW),
+                         "Wed Dec 30 9:00 AM EST")
+
+    def test_a_utc_host_labels_utc(self):
+        self.set_tz("UTC")
+        self.assertEqual(rw.reset_label("2026-12-23T23:00:00Z", self.NOW), "11:00 PM UTC")
+
+    def test_no_timestamp(self):
+        self.assertEqual(rw.reset_label(None, self.NOW), "n/a")
+
+    def test_the_quota_report_carries_the_label(self):
+        payload = {"limits": [{"kind": "session", "group": "session", "percent": 3,
+                               "resets_at": "2026-12-24T04:00:00Z"}]}
+        with mock.patch.object(rw, "fetch_quota", return_value=payload), \
+             mock.patch.object(rw, "now_utc", return_value=self.NOW):
+            bucket = rw.quota_report({"accessToken": "t"})["buckets"][0]
+        self.assertEqual(bucket["resets_label"], "11:00 PM EST")
+        self.assertEqual(bucket["resets_local"], "23:00")  # --json readers keep the old field
+
+    def test_the_ok_line_says_used_left_and_no_action_needed(self):
+        out = self.brief({"level": "ok", "quota": {"session": self.session()},
+                          "context": {"percent": 33.6, "limit": 1_000_000}})
+        self.assertEqual(out.splitlines()[0],
+                         "runway [ok, no action needed]: 5h quota 3% used, 97% left "
+                         "(resets 11:00 PM EST) | context 33.6% used, 66.4% left of 1,000,000")
+
+    def test_a_notice_line_keeps_its_level_token(self):
+        out = self.brief({"level": "notice", "quota": {"session": self.session(91)},
+                          "context": None})
+        self.assertTrue(out.startswith(
+            "runway [notice]: 5h quota 91% used, 9% left (resets 11:00 PM EST)\n"))
+
+    def test_a_weekly_action_says_used_left_and_the_day(self):
+        b = Actions.bucket(level="wrap_up", percent=96, minutes=71 * 60 + 5)
+        b.update(group="weekly", label="weekly", resets_label="Sat 9:00 AM EST")
+        actions, _ = rw.build_actions(None, {"buckets": [b]})
+        self.assertTrue(actions[0].startswith(
+            "weekly quota 96% used, 4% left, refills Sat 9:00 AM EST (in 2d 23h): "
+            "keep working normally."), actions[0])
+
+    def test_a_context_action_says_used_and_left(self):
+        actions, _ = rw.build_actions({"level": "wrap_up", "percent": 91.2,
+                                       "limit": 1_000_000}, None)
+        self.assertIn("(91.2% used, 8.8% left of 1,000,000)", actions[0])
+
+    def test_an_ignore_note_says_used_and_left(self):
+        b = Actions.bucket(level="notice", percent=93, scope="Fable", applies=False)
+        _, notes = rw.build_actions({"level": "ok", "model": "claude-opus-5"},
+                                    {"buckets": [b]})
+        self.assertIn("session:Fable quota 93% used, 7% left DOES NOT APPLY", notes[0])
+
+    def test_the_full_report_says_used_left_and_the_labelled_reset(self):
+        b = Actions.bucket(level="ok", percent=3, minutes=780)
+        b["resets_label"] = "11:00 PM EST"
+        report = {"quota": {"plan": None, "tier": None, "buckets": [b]},
+                  "context": {"model": "m", "percent": 33.6, "tokens": 336_000,
+                              "limit": 1_000_000, "remaining": 664_000, "session": "s",
+                              "breakdown": {"cache_read": 0, "cache_creation": 0, "input": 0}},
+                  "level": "ok", "actions": [], "notes": [], "errors": []}
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            rw.render_full(report)
+        printed = out.getvalue()
+        self.assertIn("3% used, 97% left  resets 11:00 PM EST (in 13h 0m)", printed)
+        self.assertIn("33.6% used, 66.4% left  336,000 / 1,000,000", printed)
+        self.assertIn("Verdict: ok, no action needed", printed)
+
+    def test_time_left_reads_in_days_past_a_day(self):
+        self.assertEqual([rw.time_left(m) for m in (None, -1, 3, 240, 71 * 60 + 5)],
+                         ["", "", "in 3m", "in 4h 0m", "in 2d 23h"])
+
+
 class Actions(Sandboxed):
 
     def setUp(self):
@@ -412,6 +526,7 @@ class Actions(Sandboxed):
         return {"kind": "session", "group": "session",
                 "label": f"session:{scope}" if scope else "session", "percent": percent,
                 "resets_at": "2026-09-15T02:20:00+00:00", "resets_local": "02:20",
+                "resets_label": "2:20 AM UTC",
                 "minutes_to_reset": minutes, "resume_cron": cron, "is_active": active,
                 "scope_model": scope, "applies": applies, "level": level}
 
@@ -428,7 +543,7 @@ class Actions(Sandboxed):
     def test_a_missing_cron_falls_back_to_the_clock_time(self):
         actions, _ = rw.build_actions(None, {"buckets": [self.bucket(cron=None)]})
         self.assertNotIn("CronCreate", actions[0])
-        self.assertIn("02:20", actions[0])
+        self.assertIn("2:20 AM UTC", actions[0])
 
     def test_wrap_up_schedules_only_if_it_pauses(self):
         actions, _ = rw.build_actions(None, {"buckets": [self.bucket(level="wrap_up", percent=96)]})
@@ -705,8 +820,8 @@ class KeepWorking(Sandboxed):
         os.environ["RUNWAY_STOP_WORK"] = "1"
         actions, _ = rw.build_actions(None, {"buckets": [self.bucket(level="notice",
                                                                      percent=91)]})
-        self.assertEqual(actions, ["session quota at 91%, refills 02:20 (in 4h 0m): "
-                                   "keep working normally."])
+        self.assertEqual(actions, ["session quota 91% used, 9% left, refills 2:20 AM UTC "
+                                   "(in 4h 0m): keep working normally."])
 
     def run_main(self, *args, payload=None):
         """Run main() in-process as a hook would, with the quota stubbed at 96%: stdout."""
@@ -800,7 +915,8 @@ class ModelScope(Sandboxed):
         label = f"weekly_scoped:{scope}" if scope else "session"
         return {"kind": "weekly_scoped" if scope else "session",
                 "group": "weekly" if scope else "session", "label": label,
-                "percent": percent, "resets_local": "21:00", "minutes_to_reset": 600,
+                "percent": percent, "resets_local": "21:00", "resets_label": "9:00 PM UTC",
+                "minutes_to_reset": 600,
                 "resume_cron": "2 21 5 10 *", "wake_at": "2026-10-05 21:02",
                 "is_active": active, "scope_model": scope,
                 "level": rw.level_for("quota", percent)}

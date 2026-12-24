@@ -159,15 +159,15 @@ that drifts by a minute between checks does not re-ask.
 
 ```
 Quota (enterprise / default_claude_max_5x)
-  session                [#############-----------]  56.0%  resets 22:40 (in 2h 16m)
-  weekly_scoped:Fable    [##----------------------]  10.0%  resets 21:00 (in 144h 36m)  (Fable only - not this session)
+  session                [#############-----------] 56% used, 44% left  resets 10:40 PM EST (in 2h 16m)
+  weekly_scoped:Fable    [##----------------------] 10% used, 90% left  resets Tue 9:00 PM EST (in 6d 0h)  (Fable only - not this session)
 
 Context window (claude-opus-5[1m])
-  used                   [##----------------------]   8.2%  81,865 / 1,000,000
+  used                   [##----------------------] 8.2% used, 91.8% left  81,865 / 1,000,000
   free 918,135 tokens   cache-read 75,446, cache-write 6,417, fresh input 2
   session 11991bbf-5962-4e6e-a1ad-00ca83545494
 
-Verdict: ok
+Verdict: ok, no action needed
 ```
 
 In conversation, just ask: "how much runway is left?", or "am I about to get rate limited?".
