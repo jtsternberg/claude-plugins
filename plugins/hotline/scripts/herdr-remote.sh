@@ -159,6 +159,10 @@ hotline_remote_ssh_opts() {
     -o BatchMode=yes
     -o "ConnectTimeout=$HOTLINE_REMOTE_SSH_CONNECT_TIMEOUT"
     -o StrictHostKeyChecking=accept-new
+    # A shared master whose far end stops answering stays "running" and hangs every hop
+    # that rides it; keepalives make ssh drop it in ~45 s.
+    -o ServerAliveInterval=15
+    -o ServerAliveCountMax=3
   )
   if [[ -n "$HOTLINE_REMOTE_CONTROL_PATH" ]]; then
     HOTLINE_REMOTE_SSH_OPTS+=(-o ControlMaster=auto

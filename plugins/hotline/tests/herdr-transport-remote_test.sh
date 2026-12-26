@@ -303,6 +303,13 @@ HOPS=$(grep -c '' "$ARGV" 2>/dev/null || echo 0)
   && [[ "$(grep -cF -- '-o ControlPath=' "$ARGV")" -eq "$HOPS" ]]
 check "every ssh hop carries BatchMode, a ConnectTimeout and the shared ControlPath" $? \
   "$HOPS hops: $(cat "$ARGV" 2>/dev/null)"
+# A master whose far end dies without a FIN stays "running" and hangs every hop that
+# rides it; the keepalive makes ssh itself drop it in ~45 s.
+[[ $HOPS -ge 2 ]] \
+  && [[ "$(grep -cF -- '-o ServerAliveInterval=15' "$ARGV")" -eq "$HOPS" ]] \
+  && [[ "$(grep -cF -- '-o ServerAliveCountMax=3' "$ARGV")" -eq "$HOPS" ]]
+check "every ssh hop carries ServerAliveInterval=15 and ServerAliveCountMax=3" $? \
+  "$HOPS hops: $(cat "$ARGV" 2>/dev/null)"
 # `-n` ON EVERY HOP THAT CARRIES NO PAYLOAD: without it ssh reads the calling
 # script's stdin, so one hop inside a `while read` loop swallows the rest of that
 # loop's input. And NOT on the delivery hop, whose stdin IS the payload — `-n`
