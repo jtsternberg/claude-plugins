@@ -765,6 +765,10 @@ if $HERDR_MODE; then
   # Monitor → taskId + timeoutMs, async Agent → isAsync + agentId) with no later
   # <task-notification> carrying its <task-id> and a terminal <status>, and no later
   # TaskStop. A Monitor's per-event notices carry no <status>, so they leave it open.
+  # A notice that lands mid-turn arrives as an attachment row (type "queued_command",
+  # text in .attachment.prompt), not a user row. queue-operation rows are not read:
+  # they only record the enqueue/remove, the attachment is the delivery, and a notice
+  # still queued has not reached the callee.
   # Scoped to rows after this call's prompt: a task from an earlier turn that was
   # reaped without a notice would otherwise hold every later call open. Prints the
   # id; prints nothing when none is open.
@@ -772,7 +776,8 @@ if $HERDR_MODE; then
     jq -Rrn --arg n "$CALL_ID" '
       def txt: if type == "string" then . elif type == "array" then (map(.text? // "") | join("")) else "" end;
       [inputs | fromjson? | select(type == "object" and .isSidechain != true
-                                   and (.type == "user" or .type == "assistant"))] as $r
+                                   and (.type == "user" or .type == "assistant"
+                                        or (.type == "attachment" and .attachment.type == "queued_command")))] as $r
       | ([range(0; $r | length) | select($r[.].type == "user" and (($r[.] | tostring) | contains($n)))] | first) as $p
       | if $p == null then empty else
           [range($p + 1; $r | length) as $i | $r[$i] as $row
@@ -782,8 +787,8 @@ if $HERDR_MODE; then
                  else null end) // empty) as $id
            | {i: $i, id: $id}] as $launches
           | [range($p + 1; $r | length) as $i | $r[$i] as $row
-             | (if $row.type == "user" then
-                  ($row.message.content | txt | [scan("<task-notification>[\\s\\S]*?</task-notification>")][]
+             | (if ($row.type == "user" or $row.type == "attachment") then
+                  (($row.message.content // $row.attachment.prompt) | txt | [scan("<task-notification>[\\s\\S]*?</task-notification>")][]
                    | select(test("<status>(completed|failed|killed|stopped)</status>"))
                    | capture("<task-id>(?<id>[^<]+)</task-id>").id)
                 else

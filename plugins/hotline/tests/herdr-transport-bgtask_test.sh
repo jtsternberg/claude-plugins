@@ -39,6 +39,14 @@ notice() {  # <id> <status|''>   — '' is a Monitor "event" notice (no <status>
   local st=""; [[ -n "$2" ]] && st="<status>$2</status>"
   printf '{"type":"user","isSidechain":false,"message":{"role":"user","content":"<task-notification>\\n<task-id>%s</task-id>\\n<tool-use-id>tu-%s</tool-use-id>\\n<output-file>/tmp/x/%s.output</output-file>\\n%s\\n<summary>s</summary>\\n</task-notification>"}}\n' "$1" "$1" "$1" "$st"
 }
+# A notice that arrives mid-turn: attachment row, text in .attachment.prompt.
+queued_notice() {  # <id> <status|''>
+  local st=""; [[ -n "$2" ]] && st="<status>$2</status>"
+  printf '{"type":"attachment","isSidechain":false,"attachment":{"type":"queued_command","commandMode":"task-notification","origin":{"kind":"task-notification","producer":"session-task"},"prompt":"<task-notification>\\n<task-id>%s</task-id>\\n<tool-use-id>tu-%s</tool-use-id>\\n<output-file>/tmp/x/%s.output</output-file>\\n%s\\n<summary>s</summary>\\n</task-notification>"}}\n' "$1" "$1" "$1" "$st"
+}
+queue_op() {  # <operation> <id>
+  printf '{"type":"queue-operation","operation":"%s","content":"<task-notification>\\n<task-id>%s</task-id>\\n<status>completed</status>\\n</task-notification>"}\n' "$1" "$2"
+}
 task_stop() {  # <id>
   printf '{"type":"assistant","isSidechain":false,"message":{"content":[{"type":"tool_use","id":"tu-stop-%s","name":"TaskStop","input":{"task_id":"%s"}}]}}\n' "$1" "$1"
 }
@@ -88,6 +96,27 @@ for st in completed failed killed stopped; do
   [[ $rc -eq 6 ]] && grep -q 'unchanged transcript' <<<"$(err)" && ! grep -q 'background task' <<<"$(err)"
   check "a background task whose notice says <status>$st</status> no longer hides a stall" $? "rc=$rc error=$(err)"
 done
+
+# The notice as a queued_command attachment (mid-turn delivery), with its queue-operation rows.
+{ bash_launch bgq; queue_op enqueue bgq; queued_notice bgq completed; queue_op remove bgq; } > "$R/queued-done"
+run_case "b6a5000000000011" 6 40 600 "$R/queued-done"
+[[ $rc -eq 6 ]] && grep -q 'unchanged transcript' <<<"$(err)" && ! grep -q 'background task' <<<"$(err)"
+check "a completed notice delivered as a queued_command attachment closes the task (plain stall window)" $? "rc=$rc error=$(err)"
+
+{ bash_launch bgq2; queued_notice bgq2 ''; } > "$R/queued-nostatus"
+run_case "b6a5000000000012" 6 40 30 "$R/queued-nostatus"
+[[ $rc -eq 1 ]] && grep -q 'Timed out' <<<"$(err)"
+check "a queued_command notice with no terminal <status> leaves the task open" $? "rc=$rc error=$(err)"
+
+{ bash_launch bgq3; queued_notice other completed; } > "$R/queued-other"
+run_case "b6a5000000000013" 6 40 30 "$R/queued-other"
+[[ $rc -eq 1 ]] && grep -q 'Timed out' <<<"$(err)"
+check "a queued_command notice for a different task id leaves the task open" $? "rc=$rc error=$(err)"
+
+{ bash_launch bgq4; queue_op enqueue bgq4; } > "$R/queued-enqueue-only"
+run_case "b6a5000000000014" 6 40 30 "$R/queued-enqueue-only"
+[[ $rc -eq 1 ]] && grep -q 'Timed out' <<<"$(err)"
+check "a queue-operation row alone does not close the task" $? "rc=$rc error=$(err)"
 
 { bash_launch bgstp; task_stop bgstp; } > "$R/stopped"
 run_case "b6a5000000000004" 6 40 600 "$R/stopped"
