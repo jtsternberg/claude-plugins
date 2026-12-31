@@ -35,8 +35,10 @@ line while the settings-file hooks are missing or outdated.
 
 import argparse
 import contextlib
+import email.utils
 import functools
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
@@ -65,6 +67,11 @@ QUOTA_TTL = 120
 # both have to end sooner.
 FETCH_TIMEOUT = 8
 LOCK_WAIT = 9
+# Seconds without a request: after a 429 with no Retry-After, doubling to the cap; after any
+# other failure, ERROR_BACKOFF.
+RATE_LIMIT_BACKOFF = 120
+RATE_LIMIT_BACKOFF_CAP = 30 * 60
+ERROR_BACKOFF = 60
 # The running session's account: Claude Code itself reads $CLAUDE_CONFIG_DIR.
 CLAUDE_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 STATE_FILE = CLAUDE_DIR / "runway" / "state.json"
@@ -232,7 +239,9 @@ def read_quota_cache():
         return {}
     if not isinstance(cache, dict):
         return {}
-    types = {"payload": dict, "fetched_at": (int, float)}
+    number = (int, float)
+    types = {"payload": dict, "fetched_at": number, "next_call_at": number, "failures": int,
+             "error": str}
     return {key: value for key, value in cache.items()
             if isinstance(value, types.get(key, object))}
 
@@ -261,34 +270,83 @@ def quota_ttl():
     return int(raw) if raw.isdigit() else QUOTA_TTL
 
 
+def retry_after_seconds(headers, now):
+    """A 429's Retry-After (seconds or an HTTP date) as seconds from now, or None when it is
+    absent, unreadable or not in the future."""
+    value = str((headers or {}).get("Retry-After") or "").strip()
+    try:
+        if value.isdigit():
+            seconds = int(value)
+        else:
+            seconds = email.utils.parsedate_to_datetime(value).timestamp() - now
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+    return seconds if seconds > 0 else None
+
+
+def record_failure(cache, error, now):
+    """Add the back-off a failed request earns, leaving the good reading in place."""
+    code = getattr(error, "code", None)
+    if code is None:
+        cache["error"] = f"usage endpoint failed: {error}"
+    else:
+        hint = " (token expired, run `claude` to refresh)" if code == 401 else ""
+        cache["error"] = f"usage endpoint returned HTTP {code}{hint}"
+    wait = ERROR_BACKOFF
+    if code == 429:
+        cache["failures"] = cache.get("failures", 0) + 1
+        wait = retry_after_seconds(error.headers, now) or min(
+            RATE_LIMIT_BACKOFF * 2 ** min(cache["failures"] - 1, 10), RATE_LIMIT_BACKOFF_CAP)
+    cache["next_call_at"] = now + wait
+
+
+class QuotaUnavailable(Exception):
+    """No reading to serve: nothing is cached and no request can be made or has succeeded."""
+
+    def __init__(self, message, backoff_until=None):
+        super().__init__(message)
+        self.backoff_until = backoff_until
+
+
 def reading(cache, cached):
     """A cache dict as one caller's reading: the payload plus how old and how good it is."""
+    now = now_utc().timestamp()
     fetched_at = cache.get("fetched_at")
-    age = now_utc().timestamp() - fetched_at if fetched_at else None
+    backing_off = cache.get("next_call_at", 0) > now
+    backoff_until = iso_time(cache["next_call_at"]) if backing_off else None
+    error = cache.get("error") if backing_off else None
+    if not fetched_at or cache.get("payload") is None:
+        raise QuotaUnavailable(error or "usage endpoint busy: another process is still fetching",
+                               backoff_until)
     return {
-        "payload": cache.get("payload") if fetched_at else None,
+        "payload": cache["payload"],
         "fetched_at": iso_time(fetched_at),
         "cached": cached,
-        "stale": cached and not (age is not None and age < quota_ttl()),
-        "backoff_until": None,
+        "stale": cached and (backing_off or not 0 <= now - fetched_at < quota_ttl()),
+        "backoff_until": backoff_until,
+        "error": error,
     }
 
 
 def usage_reading(token):
-    """This account's usage reading, shared by every process: at most one request per TTL."""
+    """This account's usage reading, shared by every process: at most one request per TTL, and
+    none while a failed one is backing off."""
     with quota_lock() as held:
         cache = read_quota_cache()
         now = now_utc().timestamp()
         fetched_at = cache.get("fetched_at")
-        if fetched_at and cache.get("payload") is not None and 0 <= now - fetched_at < quota_ttl():
+        fresh = fetched_at and cache.get("payload") is not None \
+            and 0 <= now - fetched_at < quota_ttl()
+        if fresh or not held or cache.get("next_call_at", 0) > now:
             return reading(cache, cached=True)
-        if not held:
-            if cache.get("payload") is None:
-                raise OSError("another process is still fetching")
+        try:
+            payload = fetch_quota(token)
+            if not isinstance(payload, dict):
+                raise ValueError("the reply is not a JSON object")
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            record_failure(cache, error, now_utc().timestamp())
+            write_quota_cache(cache)
             return reading(cache, cached=True)
-        payload = fetch_quota(token)
-        if not isinstance(payload, dict):
-            raise ValueError("the reply is not a JSON object")
         cache = {"payload": payload, "fetched_at": now_utc().timestamp()}
         write_quota_cache(cache)
         return reading(cache, cached=False)
@@ -299,7 +357,7 @@ def minutes_until(stamp):
     if not stamp:
         return None
     when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-    return int((when - datetime.now(timezone.utc)).total_seconds() // 60)
+    return int((when - now_utc()).total_seconds() // 60)
 
 
 def local_clock(stamp):
@@ -382,6 +440,8 @@ def quota_report(oauth):
         if raw.get("percent") is None:
             continue
         scope = ((raw.get("scope") or {}).get("model") or {}).get("display_name")
+        # A cached figure from before a reset says nothing about the window now open.
+        outlived = shared["cached"] and (minutes_until(raw.get("resets_at")) or 0) < 0
         buckets.append({
             "kind": raw.get("kind"),
             "group": raw.get("group"),
@@ -395,7 +455,7 @@ def quota_report(oauth):
             "resume_cron": resume_cron(raw.get("resets_at")),
             "wake_at": wake_clock(raw.get("resets_at")),
             "is_active": raw.get("is_active", True),
-            "level": level_for("quota", raw["percent"]),
+            "level": "ok" if outlived else level_for("quota", raw["percent"]),
         })
     session = next((b for b in buckets if b["group"] == "session"), None)
     return {
@@ -839,10 +899,14 @@ def collect(session_id, cwd, limit_override, hook_model=None, new_session=False)
     else:
         try:
             report["quota"] = quota_report(oauth)
-        except urllib.error.HTTPError as error:
-            hint = " (token expired, run `claude` to refresh)" if error.code == 401 else ""
-            report["errors"].append(f"usage endpoint returned HTTP {error.code}{hint}")
-        except (urllib.error.URLError, json.JSONDecodeError, OSError, ValueError) as error:
+            error = report["quota"].pop("error", None)
+            if error:
+                report["errors"].append(error)
+        except QuotaUnavailable as error:
+            report["errors"].append(str(error))
+            if error.backoff_until:
+                report["quota_backoff_until"] = error.backoff_until
+        except (OSError, ValueError) as error:
             report["errors"].append(f"usage endpoint failed: {error}")
 
     transcript = find_transcript(session_id, cwd)
