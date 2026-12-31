@@ -1122,9 +1122,15 @@ def render_brief(report):
     parts = []
     session = (report["quota"] or {}).get("session")
     note = reading_note(report)
+    weekly = [b for b in (report["quota"] or {}).get("buckets", [])
+              if b.get("group") == "weekly" and b.get("applies", True)]
     if session:
         parts.append(f"5h quota {used_left(session['percent'])} "
                      f"(resets {session['resets_label']}){note}")
+    elif weekly:
+        figures = [f"weekly{' ' + b['scope_model'] if b.get('scope_model') else ''} "
+                   f"{used_left(b['percent'])} (resets {b['resets_label']})" for b in weekly]
+        parts.append(f"quota: 5h n/a (none reported), {', '.join(figures)}{note}")
     elif note:
         parts.append(f"quota{'' if report['quota'] else ' unavailable'}{note}")
     context = report["context"]

@@ -1059,6 +1059,35 @@ class QuotaNotes(Cached):
                       self.output(rw.render_brief, report))
         self.assertIn("Quota (cached 1 min ago)", self.output(rw.render_full, report))
 
+    @staticmethod
+    def weekly_only():
+        resets = "2026-12-26T14:00:00Z"
+        return {"five_hour": None, "limits": [
+            {"kind": "weekly_all", "group": "weekly", "percent": 38, "resets_at": resets},
+            {"kind": "weekly_scoped", "group": "weekly", "percent": 12, "resets_at": resets,
+             "scope": {"model": {"display_name": "Opus"}}},
+            {"kind": "weekly_scoped", "group": "weekly", "percent": 71, "resets_at": resets,
+             "scope": {"model": {"display_name": "Fable"}}, "is_active": False}]}
+
+    def test_with_no_session_bucket_the_brief_line_gives_the_weekly_figures(self):
+        self.fetch.return_value = self.weekly_only()
+        report = self.collect()
+        rw.apply_model(report["quota"], "claude-opus-5-5")
+        label = report["quota"]["buckets"][0]["resets_label"]
+        self.assertEqual(
+            self.output(rw.render_brief, report).splitlines()[0],
+            "runway [ok, no action needed]: quota: 5h n/a (none reported), "
+            f"weekly 38% used, 62% left (resets {label}), "
+            f"weekly Opus 12% used, 88% left (resets {label})")
+
+    def test_a_cached_weekly_only_reading_keeps_its_note(self):
+        self.fetch.return_value = self.weekly_only()
+        self.collect()
+        self.later(90)
+        out = self.output(rw.render_brief, self.collect())
+        self.assertIn("5h n/a", out)
+        self.assertRegex(out.splitlines()[0], r"38% used.*\) \(cached 1 min ago\)$")
+
     def test_a_back_off_says_until_when(self):
         self.collect()
         self.later(300)
