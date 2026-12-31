@@ -1742,6 +1742,12 @@ def isolated_env(home, extra=None):
     for target in (env["CLAUDE_CONFIG_DIR"], str(Path(env["HOME"]) / ".claude")):
         if os.path.realpath(target) in real:
             raise AssertionError(f"refusing to run against a real Claude account dir: {target}")
+    # A child must not reach the real keychain: its `security` says "no such item" (exit 44).
+    stub_bin = Path(home) / "stub-bin"
+    stub_bin.mkdir(exist_ok=True)
+    (stub_bin / "security").write_text("#!/bin/sh\nexit 44\n")
+    (stub_bin / "security").chmod(0o755)
+    env["PATH"] = f"{stub_bin}{os.pathsep}{env.get('PATH', '')}"
     return env
 
 
