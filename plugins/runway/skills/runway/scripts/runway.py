@@ -47,6 +47,7 @@ import select
 import shlex
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -63,10 +64,10 @@ SCRIPT = Path(__file__).resolve()
 INSTALLER = SCRIPT.parent / "install-hooks.py"
 KEYCHAIN_SERVICE = "Claude Code-credentials"
 QUOTA_TTL = 120
-# The plugin hooks are killed after 15s, so a request, and a wait on another process's request,
-# both have to end sooner.
+# The plugin hooks are killed after 15s, and one call can wait on another process's request and
+# then make its own, so the two together have to end sooner.
 FETCH_TIMEOUT = 8
-LOCK_WAIT = 9
+LOCK_WAIT = 4
 # Seconds without a request: after a 429 with no Retry-After, doubling to the cap; after any
 # other failure, ERROR_BACKOFF.
 RATE_LIMIT_BACKOFF = 120
@@ -191,6 +192,28 @@ def fetch_quota(token):
     })
     with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT) as response:
         return json.loads(response.read().decode())
+
+
+def bounded_fetch(token):
+    """fetch_quota, given up after FETCH_TIMEOUT seconds of wall time. urllib's timeout restarts
+    on every read, so a reply that trickles in would outlast it."""
+    outcome = {}
+
+    def run():
+        try:
+            outcome["payload"] = fetch_quota(token)
+        except BaseException as error:  # re-raised by the caller below
+            outcome["error"] = error
+
+    # daemon: an abandoned request must not keep the process alive
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(FETCH_TIMEOUT)
+    if worker.is_alive():
+        raise TimeoutError(f"no reply within {FETCH_TIMEOUT:g} seconds")
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["payload"]
 
 
 def quota_cache_path():
@@ -352,7 +375,7 @@ def usage_reading(token):
         if fresh or not held or cache.get("next_call_at", 0) > now:
             return reading(cache, cached=True)
         try:
-            payload = fetch_quota(token)
+            payload = bounded_fetch(token)
             if not isinstance(payload, dict):
                 raise ValueError("the reply is not a JSON object")
         except (OSError, ValueError, http.client.HTTPException) as error:

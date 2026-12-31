@@ -12,6 +12,7 @@ import importlib.util
 import io
 import json
 import os
+import threading
 import time
 import unittest
 import urllib.error
@@ -799,6 +800,27 @@ class BackOff(Cached):
                                                      "fetched_at": 1e20}))
         self.assertEqual(self.collect()["quota"]["session"]["percent"], 40)
         self.assertIsNone(rw.iso_time(1e20))
+
+    def test_a_lock_wait_and_a_request_fit_inside_the_hook_timeout(self):
+        hooks = json.loads((SCRIPTS.parents[2] / "hooks" / "hooks.json").read_text())["hooks"]
+        budget = min(h["timeout"] for groups in hooks.values() for g in groups for h in g["hooks"])
+        # 2s over for starting python and reading the keychain
+        self.assertLessEqual(rw.LOCK_WAIT + rw.FETCH_TIMEOUT, budget - 2)
+        self.assertLessEqual(rw.LOCK_WAIT, 4)
+
+    def test_a_request_that_takes_too_long_is_given_up_on(self):
+        """A socket timeout restarts with every byte, so the request is bounded by wall time."""
+        release = threading.Event()
+        self.addCleanup(release.set)
+        self.primed()
+        self.fetch.side_effect = lambda token: release.wait(5) and None
+        started = time.monotonic()
+        with mock.patch.object(rw, "FETCH_TIMEOUT", 0.1):
+            report = self.collect()
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(report["errors"],
+                         ["usage endpoint failed: no reply within 0.1 seconds"])
+        self.assertEqual(report["quota"]["session"]["percent"], 40)
 
     def test_an_expired_token_keeps_its_hint(self):
         self.break_fetch(code=401)
