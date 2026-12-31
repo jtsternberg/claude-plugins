@@ -64,10 +64,13 @@ SCRIPT = Path(__file__).resolve()
 INSTALLER = SCRIPT.parent / "install-hooks.py"
 KEYCHAIN_SERVICE = "Claude Code-credentials"
 QUOTA_TTL = 120
-# The plugin hooks are killed after 15s, and one call can wait on another process's request and
-# then make its own, so the two together have to end sooner.
+# The plugin hooks are killed after 15s, and one call can read the keychain, wait on another
+# process's request and then make its own, so the three together have to end sooner.
+KEYCHAIN_TIMEOUT = 2
 FETCH_TIMEOUT = 8
 LOCK_WAIT = 4
+# `security` exits with this when there is no such item, which is an answer.
+KEYCHAIN_NO_ITEM = 44
 # Seconds without a request: after a 429 with no Retry-After, doubling to the cap; after any
 # other failure, ERROR_BACKOFF.
 RATE_LIMIT_BACKOFF = 120
@@ -164,25 +167,35 @@ def keychain_service():
     return f"{KEYCHAIN_SERVICE}-{hashlib.sha256(config.encode()).hexdigest()[:8]}"
 
 
+class LoginUnreadable(Exception):
+    """The keychain did not answer and no file login can stand in: not the same as signed out."""
+
+
 def read_credentials():
-    """Return the parsed Claude Code credential blob, or None when unavailable."""
+    """Return the parsed Claude Code credential blob, or None when there is no login.
+    Raises LoginUnreadable when that cannot be told."""
+    unanswered = False
     if sys.platform == "darwin":
         try:
-            raw = subprocess.run(
+            done = subprocess.run(
                 ["security", "find-generic-password", "-s", keychain_service(), "-w"],
-                capture_output=True, text=True, timeout=10,
-            ).stdout.strip()
+                capture_output=True, text=True, timeout=KEYCHAIN_TIMEOUT,
+            )
+            raw = done.stdout.strip()
             if raw:
                 return json.loads(raw)
+            unanswered = done.returncode != KEYCHAIN_NO_ITEM
         except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
-            pass
+            unanswered = True
     try:
         blob = json.loads((CLAUDE_DIR / ".credentials.json").read_text())
     except (OSError, json.JSONDecodeError):
-        return None
+        blob = None
     # On macOS Claude Code renews the Keychain item, so a file there can be long dead.
     if sys.platform == "darwin" and expired_login(blob):
-        return None
+        blob = None
+    if blob is None and unanswered:
+        raise LoginUnreadable("login unreadable (keychain did not answer)")
     return blob
 
 
@@ -482,8 +495,10 @@ def stop_work_enabled():
 
 
 def quota_report(oauth):
-    """Turn the usage payload into every bucket that reports a percent, plus a verdict level."""
-    shared = usage_reading(oauth["accessToken"])
+    """Turn the usage payload into every bucket that reports a percent, plus a verdict level.
+    With no token, from whatever is cached."""
+    token = oauth.get("accessToken")
+    shared = usage_reading(token) if token else reading(read_quota_cache(), cached=True)
     payload = shared.pop("payload")
     buckets = []
     for raw in payload.get("limits", []):
@@ -944,15 +959,21 @@ def collect(session_id, cwd, limit_override, hook_model=None, new_session=False)
     """
     report = {"quota": None, "context": None, "actions": [], "notes": [], "level": "ok",
               "armed_quiet": False, "setup": [], "errors": []}
-    oauth = (read_credentials() or {}).get("claudeAiOauth") or {}
-    if not oauth.get("accessToken"):
+    oauth, unreadable = {}, False
+    try:
+        oauth = (read_credentials() or {}).get("claudeAiOauth") or {}
+    except LoginUnreadable as error:
+        unreadable = True
+        report["errors"].append(str(error))
+    if not unreadable and not oauth.get("accessToken"):
         report["errors"].append("no OAuth token found; run `claude` and sign in")
     else:
         try:
             report["quota"] = quota_report(oauth)
             report["errors"] += report["quota"].pop("errors", [])
         except QuotaUnavailable as error:
-            report["errors"].append(str(error))
+            if not unreadable:  # with no token, "nothing cached" adds nothing
+                report["errors"].append(str(error))
             if error.backoff_until:
                 report["quota_backoff_until"] = error.backoff_until
         except (OSError, ValueError) as error:

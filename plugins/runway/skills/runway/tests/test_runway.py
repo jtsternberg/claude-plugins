@@ -12,6 +12,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import threading
 import time
 import unittest
@@ -804,8 +805,8 @@ class BackOff(Cached):
     def test_a_lock_wait_and_a_request_fit_inside_the_hook_timeout(self):
         hooks = json.loads((SCRIPTS.parents[2] / "hooks" / "hooks.json").read_text())["hooks"]
         budget = min(h["timeout"] for groups in hooks.values() for g in groups for h in g["hooks"])
-        # 2s over for starting python and reading the keychain
-        self.assertLessEqual(rw.LOCK_WAIT + rw.FETCH_TIMEOUT, budget - 2)
+        # under it, not at it: starting python takes some too
+        self.assertLess(rw.KEYCHAIN_TIMEOUT + rw.LOCK_WAIT + rw.FETCH_TIMEOUT, budget)
         self.assertLessEqual(rw.LOCK_WAIT, 4)
 
     def test_a_request_that_takes_too_long_is_given_up_on(self):
@@ -859,6 +860,57 @@ class BackOff(Cached):
         report = self.collect()
         self.assertEqual((report["level"], report["actions"]), ("ok", []))
         self.assertEqual(report["quota"]["session"]["percent"], 0)
+
+
+class UnreadableKeychain(Cached):
+    """The real read_credentials over a faked `security`, on macOS."""
+
+    MESSAGE = "login unreadable (keychain did not answer)"
+    TIMEOUT = subprocess.TimeoutExpired("security", 1)
+
+    def collect_with_keychain(self, **run):
+        with mock.patch.object(rw.sys, "platform", "darwin"), \
+                mock.patch.object(rw.subprocess, "run", **run) as security:
+            report = rw.collect("s1", "/tmp/nowhere", None, new_session=True)
+        self.timeouts = [c.kwargs["timeout"] for c in security.call_args_list]
+        return report
+
+    def test_a_timeout_serves_the_cache_and_writes_nothing(self):
+        self.read()
+        before = rw.quota_cache_path().read_bytes()
+        self.later(300)
+        report = self.collect_with_keychain(side_effect=self.TIMEOUT)
+        self.assertEqual(report["errors"], [self.MESSAGE])
+        quota = report["quota"]
+        self.assertEqual((quota["session"]["percent"], quota["cached"], quota["stale"],
+                          quota["backoff_until"]), (40, True, True, None))
+        self.assertEqual(rw.quota_cache_path().read_bytes(), before)
+        self.assertEqual(self.fetch.call_count, 1)
+        self.assertEqual(self.timeouts, [rw.KEYCHAIN_TIMEOUT])
+
+    def test_a_fresh_cache_is_not_stale(self):
+        self.read()
+        quota = self.collect_with_keychain(side_effect=self.TIMEOUT)["quota"]
+        self.assertEqual((quota["cached"], quota["stale"]), (True, False))
+
+    def test_an_empty_or_failed_reply_counts_too(self):
+        for stdout, code in (("", 0), ("", 36), ("not json", 0)):
+            with self.subTest(stdout=stdout, code=code):
+                report = self.collect_with_keychain(
+                    return_value=mock.Mock(stdout=stdout, returncode=code))
+                self.assertEqual(report["errors"], [self.MESSAGE])
+                self.assertIsNone(report["quota"])
+                self.assertFalse(rw.quota_cache_path().exists())
+
+    def test_a_missing_item_is_an_answer(self):
+        report = self.collect_with_keychain(return_value=mock.Mock(stdout="", returncode=44))
+        self.assertEqual(report["errors"], ["no OAuth token found; run `claude` and sign in"])
+
+    def test_a_valid_file_login_stands_in(self):
+        (self.home / ".credentials.json").write_text(json.dumps({"claudeAiOauth": self.OAUTH}))
+        report = self.collect_with_keychain(side_effect=self.TIMEOUT)
+        self.assertEqual(report["errors"], [])
+        self.assertEqual(report["quota"]["session"]["percent"], 40)
 
 
 class QuotaNotes(Cached):
