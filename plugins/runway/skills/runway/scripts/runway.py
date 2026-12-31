@@ -941,13 +941,27 @@ def level_tag(level):
     return "ok, no action needed" if level == "ok" else level
 
 
+def reading_note(report):
+    """' (cached N min ago) (endpoint backing off until HH:MM)', each part only when it applies."""
+    quota = report["quota"] or {}
+    note = ""
+    if quota.get("cached"):
+        since = now_utc() - datetime.fromisoformat(quota["fetched_at"])
+        age = max(0, int(since.total_seconds() // 60))
+        note += f" (cached {age} min ago)"
+    until = quota.get("backoff_until") or report.get("quota_backoff_until")
+    if until:
+        note += f" (endpoint backing off until {local_clock(until)})"
+    return note
+
+
 def render_full(report):
     """Print the long human-readable report."""
     lines = []
     quota = report["quota"]
     if quota:
         plan = " / ".join(filter(None, [quota["plan"], quota["tier"]]))
-        lines.append(f"Quota{f' ({plan})' if plan else ''}")
+        lines.append(f"Quota{f' ({plan})' if plan else ''}{reading_note(report)}")
         for bucket in quota["buckets"]:
             left = time_left(bucket["minutes_to_reset"])
             when = bucket["resets_label"] + (f" ({left})" if left else "")
@@ -955,6 +969,9 @@ def render_full(report):
                 else f"  ({bucket['scope_model']} only - not this session)"
             lines.append(f"  {bucket['label']:<22} {bar(bucket['percent'])} "
                          f"{used_left(bucket['percent'])}  resets {when}{flags}")
+
+    elif reading_note(report):
+        lines.append(f"Quota unavailable{reading_note(report)}")
 
     context = report["context"]
     if context:
@@ -979,9 +996,12 @@ def render_brief(report):
     """Print the compact hook line, plus action lines when something is tight."""
     parts = []
     session = (report["quota"] or {}).get("session")
+    note = reading_note(report)
     if session:
         parts.append(f"5h quota {used_left(session['percent'])} "
-                     f"(resets {session['resets_label']})")
+                     f"(resets {session['resets_label']}){note}")
+    elif note:
+        parts.append(f"quota{'' if report['quota'] else ' unavailable'}{note}")
     context = report["context"]
     if context:
         parts.append(f"context {used_left(context['percent'])} of {context['limit']:,}")

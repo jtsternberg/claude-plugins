@@ -783,6 +783,53 @@ class BackOff(Cached):
         self.assertEqual(report["quota"]["session"]["percent"], 99)
 
 
+class QuotaNotes(Cached):
+    """The brief and full report say when a figure is old or the endpoint is being left alone."""
+
+    def output(self, render, report):
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            render(report)
+        return out.getvalue()
+
+    def rate_limit(self):
+        error = urllib.error.HTTPError(rw.USAGE_URL, 429, "no", {"Retry-After": "600"}, None)
+        self.addCleanup(error.close)
+        self.fetch.side_effect = error
+
+    def test_a_fetched_reading_has_no_note(self):
+        report = self.collect()
+        for render in (rw.render_brief, rw.render_full):
+            out = self.output(render, report)
+            self.assertNotIn("cached", out)
+            self.assertNotIn("backing off", out)
+
+    def test_a_cached_reading_says_how_old_it_is(self):
+        self.collect()
+        self.later(90)
+        report = self.collect()
+        self.assertIn("(resets %s) (cached 1 min ago)" % report["quota"]["session"]["resets_label"],
+                      self.output(rw.render_brief, report))
+        self.assertIn("Quota (cached 1 min ago)", self.output(rw.render_full, report))
+
+    def test_a_back_off_says_until_when(self):
+        self.collect()
+        self.later(300)
+        self.rate_limit()
+        report = self.collect()
+        note = "(cached 5 min ago) (endpoint backing off until %s)" % rw.local_clock(
+            "2026-12-23T15:15:00+00:00")
+        self.assertIn(note, self.output(rw.render_brief, report))
+        self.assertIn("Quota " + note, self.output(rw.render_full, report))
+
+    def test_a_back_off_with_no_reading_is_still_named(self):
+        self.rate_limit()
+        report = self.collect()
+        note = "quota unavailable (endpoint backing off until %s)" % rw.local_clock(
+            "2026-12-23T15:10:00+00:00")
+        for render in (rw.render_brief, rw.render_full):
+            self.assertIn(note, self.output(render, report).lower())
+
+
 class Actions(Sandboxed):
 
     def setUp(self):
