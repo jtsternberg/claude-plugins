@@ -1955,6 +1955,27 @@ class ConfigDir(unittest.TestCase):
             self.assertEqual(rw.read_credentials(), {"ok": True})
         self.assertIn("Claude Code-credentials-9d5a4ef0", seen[0])
 
+class ExpiredFileLogin(Sandboxed):
+    """The keychain and the credentials file are both faked: <sandbox>/.credentials.json."""
+
+    def read(self, expires_in, platform="darwin"):
+        blob = {"claudeAiOauth": {"accessToken": "from-file",
+                                  "expiresAt": int((time.time() + expires_in) * 1000)}}
+        (self.home / ".credentials.json").write_text(json.dumps(blob))
+        no_item = mock.Mock(stdout="", returncode=44)
+        with mock.patch.object(rw.sys, "platform", platform), \
+                mock.patch.object(rw.subprocess, "run", return_value=no_item):
+            return rw.read_credentials()
+
+    def test_an_expired_file_login_is_ignored_on_macos(self):
+        self.assertIsNone(self.read(expires_in=-60))
+
+    def test_a_valid_file_login_is_used_on_macos(self):
+        self.assertEqual(self.read(expires_in=3600)["claudeAiOauth"]["accessToken"], "from-file")
+
+    def test_other_platforms_use_the_file_whatever_its_expiry(self):
+        self.assertIsNotNone(self.read(expires_in=-60, platform="linux"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -177,9 +177,20 @@ def read_credentials():
         except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
             pass
     try:
-        return json.loads((CLAUDE_DIR / ".credentials.json").read_text())
+        blob = json.loads((CLAUDE_DIR / ".credentials.json").read_text())
     except (OSError, json.JSONDecodeError):
         return None
+    # On macOS Claude Code renews the Keychain item, so a file there can be long dead.
+    if sys.platform == "darwin" and expired_login(blob):
+        return None
+    return blob
+
+
+def expired_login(blob):
+    """True when the blob's OAuth login states an expiry (ms epoch) that has passed."""
+    oauth = blob.get("claudeAiOauth") if isinstance(blob, dict) else None
+    expires = oauth.get("expiresAt") if isinstance(oauth, dict) else None
+    return isinstance(expires, (int, float)) and expires <= now_utc().timestamp() * 1000
 
 
 def fetch_quota(token):
