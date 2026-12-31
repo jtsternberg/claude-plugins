@@ -808,7 +808,7 @@ class BackOff(Cached):
         # under it, not at it: starting python takes some too
         self.assertLessEqual(rw.KEYCHAIN_TIMEOUT + rw.LOCK_WAIT + rw.FETCH_TIMEOUT,
                              rw.CALL_BUDGET)
-        self.assertLess(rw.CALL_BUDGET, budget)
+        self.assertLessEqual(rw.CALL_BUDGET, budget - 2)
         self.assertLessEqual(rw.LOCK_WAIT, 4)
 
     def test_a_request_that_takes_too_long_is_given_up_on(self):

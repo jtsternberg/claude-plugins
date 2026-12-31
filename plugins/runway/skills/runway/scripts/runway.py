@@ -67,10 +67,10 @@ QUOTA_TTL = 120
 # The plugin hooks are killed after 15s, and one call can read the keychain, wait on another
 # process's request and then make its own, so the three together have to end sooner.
 KEYCHAIN_TIMEOUT = 2
-FETCH_TIMEOUT = 8
+FETCH_TIMEOUT = 7
 LOCK_WAIT = 4
-# What one call may take in all, leaving the rest of the 15s for starting python.
-CALL_BUDGET = 14
+# What one call may take in all, leaving 2s of the 15 for starting python, the transcript read and the state write.
+CALL_BUDGET = 13
 # `security` exits with this when there is no such item, which is an answer.
 KEYCHAIN_NO_ITEM = 44
 # Seconds without a request: after a 429 with no Retry-After, doubling to the cap; after any
