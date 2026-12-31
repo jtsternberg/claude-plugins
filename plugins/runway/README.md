@@ -216,7 +216,7 @@ is served without a request, and a lock keeps concurrent callers to one request.
 
 A 429 stops all requests until its `Retry-After`, or without one for 2, 4, 8, ... minutes, and
 never for more than 30. Any other failure stops them for 1 minute. Meanwhile the last good reading is served and
-marked stale, and a bucket whose reset has passed since it was read is graded `ok`. The `quota`
+marked stale, and a bucket whose reset has passed since it was read shows 0% used. The `quota`
 block of `--json` carries `fetched_at`, `cached`, `stale` and `backoff_until`; with nothing
 cached, `quota` is null and `quota_backoff_until` says when the next request can go out.
 

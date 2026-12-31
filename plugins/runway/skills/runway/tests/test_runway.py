@@ -832,7 +832,7 @@ class BackOff(Cached):
         self.break_fetch(retry_after="600")
         report = self.collect()
         self.assertEqual((report["level"], report["actions"]), ("ok", []))
-        self.assertEqual(report["quota"]["session"]["percent"], 99)
+        self.assertEqual(report["quota"]["session"]["percent"], 0)
 
 
 class QuotaNotes(Cached):

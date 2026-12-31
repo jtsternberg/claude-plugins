@@ -477,12 +477,13 @@ def quota_report(oauth):
         scope = ((raw.get("scope") or {}).get("model") or {}).get("display_name")
         # A cached figure from before a reset says nothing about the window now open.
         outlived = shared["cached"] and (minutes_until(raw.get("resets_at")) or 0) < 0
+        percent = 0 if outlived else raw["percent"]
         buckets.append({
             "kind": raw.get("kind"),
             "group": raw.get("group"),
             "label": f"{raw.get('kind')}:{scope}" if scope else raw.get("kind"),
             "scope_model": scope,
-            "percent": raw["percent"],
+            "percent": percent,
             "resets_at": raw.get("resets_at"),
             "resets_local": local_clock(raw.get("resets_at")),
             "resets_label": reset_label(raw.get("resets_at")),
@@ -490,7 +491,7 @@ def quota_report(oauth):
             "resume_cron": resume_cron(raw.get("resets_at")),
             "wake_at": wake_clock(raw.get("resets_at")),
             "is_active": raw.get("is_active", True),
-            "level": "ok" if outlived else level_for("quota", raw["percent"]),
+            "level": level_for("quota", percent),
         })
     session = next((b for b in buckets if b["group"] == "session"), None)
     return {
