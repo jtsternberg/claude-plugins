@@ -242,8 +242,11 @@ def read_quota_cache():
     number = (int, float)
     types = {"payload": dict, "fetched_at": number, "next_call_at": number, "failures": int,
              "error": str}
-    return {key: value for key, value in cache.items()
-            if isinstance(value, types.get(key, object))}
+    cache = {key: value for key, value in cache.items()
+             if isinstance(value, types.get(key, object))}
+    if not iso_time(cache.get("fetched_at")):
+        cache.pop("fetched_at", None)
+    return cache
 
 
 def write_quota_cache(cache):
@@ -258,10 +261,13 @@ def write_quota_cache(cache):
 
 
 def iso_time(epoch):
-    """An epoch time as a UTC ISO timestamp, or None."""
+    """An epoch time as a UTC ISO timestamp, or None when there is none or no date can hold it."""
     if not epoch:
         return None
-    return datetime.fromtimestamp(epoch, timezone.utc).isoformat(timespec="seconds")
+    try:
+        return datetime.fromtimestamp(epoch, timezone.utc).isoformat(timespec="seconds")
+    except (OverflowError, ValueError, OSError):
+        return None
 
 
 def quota_ttl():
@@ -297,7 +303,7 @@ def record_failure(cache, error, now):
         cache["failures"] = cache.get("failures", 0) + 1
         wait = retry_after_seconds(error.headers, now) or min(
             RATE_LIMIT_BACKOFF * 2 ** min(cache["failures"] - 1, 10), RATE_LIMIT_BACKOFF_CAP)
-    cache["next_call_at"] = now + wait
+    cache["next_call_at"] = now + min(wait, RATE_LIMIT_BACKOFF_CAP)
 
 
 class QuotaUnavailable(Exception):
@@ -334,6 +340,12 @@ def usage_reading(token):
     with quota_lock() as held:
         cache = read_quota_cache()
         now = now_utc().timestamp()
+        # A clock stepped back leaves a wait longer than any that is recorded. It is written back,
+        # or the limit would move with the clock and never run out.
+        if cache.get("next_call_at", 0) > now + RATE_LIMIT_BACKOFF_CAP:
+            cache["next_call_at"] = now + RATE_LIMIT_BACKOFF_CAP
+            if held:
+                write_quota_cache(cache)
         fetched_at = cache.get("fetched_at")
         fresh = fetched_at and cache.get("payload") is not None \
             and 0 <= now - fetched_at < quota_ttl()

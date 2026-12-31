@@ -670,7 +670,7 @@ print(rw.quota_report({"accessToken": "t"})["cached"])
 
 class BackOff(Cached):
 
-    def fail(self, code=429, retry_after=None):
+    def break_fetch(self, code=429, retry_after=None):
         headers = {} if retry_after is None else {"Retry-After": retry_after}
         self.fetch.side_effect = urllib.error.HTTPError(rw.USAGE_URL, code, "no", headers, None)
         self.addCleanup(self.fetch.side_effect.close)
@@ -685,17 +685,18 @@ class BackOff(Cached):
         self.later(300)
 
     def wait_for_the_next_request(self):
-        """Seconds until the next request goes out, stepping the clock a second at a time."""
+        """Seconds until the next request goes out, stepping the clock a minute at a time."""
         calls, waited = self.fetch.call_count, 0
         while self.fetch.call_count == calls:
-            self.later(1)
-            waited += 1
+            self.later(60)
+            waited += 60
+            self.assertLessEqual(waited, 3600, "no request within an hour")
             self.collect()
         return waited
 
     def test_retry_after_blocks_requests_and_serves_the_cache_stale(self):
         self.primed()
-        self.fail(retry_after="600")
+        self.break_fetch(retry_after="600")
         for _ in range(2):
             report = self.collect()
             self.assertEqual(report["errors"], ["usage endpoint returned HTTP 429"])
@@ -714,12 +715,12 @@ class BackOff(Cached):
                          (50, False, None))
 
     def test_retry_after_may_be_an_http_date(self):
-        self.fail(retry_after="Wed, 23 Dec 2026 15:20:00 GMT")
+        self.break_fetch(retry_after="Wed, 23 Dec 2026 15:20:00 GMT")
         self.collect()
         self.assertEqual(self.wait_for_the_next_request(), 20 * 60)
 
     def test_without_retry_after_the_back_off_doubles_to_the_cap(self):
-        self.fail()
+        self.break_fetch()
         self.collect()
         self.assertEqual([self.wait_for_the_next_request() / 60 for _ in range(6)],
                          [2, 4, 8, 16, 30, 30])
@@ -728,23 +729,23 @@ class BackOff(Cached):
         for value in ("0", "soon", "Wed, 23 Dec 2020 15:20:00 GMT"):
             with self.subTest(value=value):
                 rw.quota_cache_path().unlink(missing_ok=True)
-                self.fail(retry_after=value)
+                self.break_fetch(retry_after=value)
                 self.collect()
                 self.assertEqual(self.wait_for_the_next_request(), 120)
 
     def test_a_success_clears_the_back_off(self):
-        self.fail()
+        self.break_fetch()
         self.collect()
         self.wait_for_the_next_request()
         self.recover()
         self.wait_for_the_next_request()
         self.later(300)
-        self.fail()
+        self.break_fetch()
         self.collect()
         self.assertEqual(self.wait_for_the_next_request(), 120)
 
     def test_with_nothing_cached_the_error_stands_alone(self):
-        self.fail()
+        self.break_fetch()
         for _ in range(2):
             report = self.collect()
             self.assertIsNone(report["quota"])
@@ -770,14 +771,43 @@ class BackOff(Cached):
                 self.assertTrue(report["quota"]["stale"])
                 self.assertEqual(self.wait_for_the_next_request(), 60)
 
+    def test_a_huge_retry_after_waits_no_longer_than_the_cap(self):
+        for value in ("86400", "1" + "0" * 20, "1" + "0" * 400, "1e20",
+                      "Fri, 31 Dec 9999 23:59:59 GMT"):
+            with self.subTest(value=value[:30]):
+                rw.quota_cache_path().unlink(missing_ok=True)
+                self.break_fetch(retry_after=value)
+                self.assertEqual(self.collect()["errors"], ["usage endpoint returned HTTP 429"])
+                self.assertLessEqual(self.wait_for_the_next_request(), 30 * 60)
+
+    def test_a_back_off_too_far_ahead_counts_as_the_cap(self):
+        """The clock stepped back after it was written."""
+        rw.quota_cache_path().parent.mkdir(parents=True)
+        for ahead in (5 * 3600, 1e20):
+            with self.subTest(ahead=ahead):
+                rw.quota_cache_path().write_text(json.dumps(
+                    {"next_call_at": self.now.timestamp() + ahead, "error": "limited"}))
+                calls = self.fetch.call_count
+                until = rw.iso_time((self.now + timedelta(minutes=30)).timestamp())
+                self.assertEqual(self.collect()["quota_backoff_until"], until)
+                self.assertEqual(self.fetch.call_count, calls)
+                self.assertEqual(self.wait_for_the_next_request(), 30 * 60)
+
+    def test_an_absurd_fetched_at_is_fetched_over(self):
+        rw.quota_cache_path().parent.mkdir(parents=True)
+        rw.quota_cache_path().write_text(json.dumps({"payload": self.payload(9),
+                                                     "fetched_at": 1e20}))
+        self.assertEqual(self.collect()["quota"]["session"]["percent"], 40)
+        self.assertIsNone(rw.iso_time(1e20))
+
     def test_an_expired_token_keeps_its_hint(self):
-        self.fail(code=401)
+        self.break_fetch(code=401)
         self.assertIn("run `claude` to refresh", self.collect()["errors"][0])
 
     def test_a_cached_bucket_whose_reset_has_passed_asks_for_nothing(self):
         self.fetch.return_value = self.payload(99, resets="2026-12-23T15:04:00Z")
         self.primed()
-        self.fail(retry_after="600")
+        self.break_fetch(retry_after="600")
         report = self.collect()
         self.assertEqual((report["level"], report["actions"]), ("ok", []))
         self.assertEqual(report["quota"]["session"]["percent"], 99)
