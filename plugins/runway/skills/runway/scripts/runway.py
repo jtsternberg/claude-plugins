@@ -343,7 +343,7 @@ def reading(cache, cached, gave_up=False):
     fetched_at = cache.get("fetched_at")
     backing_off = cache.get("next_call_at", 0) > now
     backoff_until = iso_time(cache["next_call_at"]) if backing_off else None
-    error = cache.get("error") if backing_off else None
+    error = cache.get("error")  # a success clears it, so it outlives the back-off until then
     if not fetched_at or cache.get("payload") is None:
         raise QuotaUnavailable(error or "usage endpoint busy: another process is still fetching",
                                backoff_until)

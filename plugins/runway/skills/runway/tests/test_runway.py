@@ -835,6 +835,19 @@ class BackOff(Cached):
         self.assertEqual(report["errors"], ["usage reading is cached, 7 min old"])
         self.assertNotIn("errors", report["quota"])
 
+    def test_a_429_stays_in_the_errors_until_a_request_succeeds(self):
+        """The overseer's watchdog keys on the 429 text, also while another process retries."""
+        self.primed()
+        self.break_fetch()
+        self.collect()
+        self.later(300)  # past the back-off
+        self.assertEqual(self.give_up_on_the_lock()["errors"],
+                         ["usage endpoint returned HTTP 429",
+                          "usage reading is cached, 10 min old"])
+        self.recover()
+        self.assertEqual(self.collect()["errors"], [])
+        self.assertEqual(self.give_up_on_the_lock()["errors"], [])
+
     def test_an_expired_token_keeps_its_hint(self):
         self.break_fetch(code=401)
         self.assertIn("run `claude` to refresh", self.collect()["errors"][0])
