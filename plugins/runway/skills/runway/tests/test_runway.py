@@ -35,7 +35,8 @@ ih = load("install_hooks", "install-hooks.py")
 
 RUNWAY_ENV = ("RUNWAY_CONTEXT_LIMIT", "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
               "RUNWAY_CONTEXT_NOTICE", "RUNWAY_CONTEXT_WRAP_UP", "RUNWAY_CONTEXT_STOP",
-              "RUNWAY_QUOTA_NOTICE", "RUNWAY_QUOTA_WRAP_UP", "RUNWAY_QUOTA_STOP", "RUNWAY_STOP_WORK")
+              "RUNWAY_QUOTA_NOTICE", "RUNWAY_QUOTA_WRAP_UP", "RUNWAY_QUOTA_STOP", "RUNWAY_STOP_WORK",
+              "RUNWAY_QUOTA_TTL")
 
 
 class Sandboxed(unittest.TestCase):
@@ -512,6 +513,158 @@ class PlainText(Sandboxed):
     def test_time_left_reads_in_days_past_a_day(self):
         self.assertEqual([rw.time_left(m) for m in (None, -1, 3, 240, 71 * 60 + 5)],
                          ["", "", "in 3m", "in 4h 0m", "in 2d 23h"])
+
+
+class Cached(Sandboxed):
+    """One reading per config dir, with the clock (now_utc) and the fetch (fetch_quota) faked."""
+
+    START = datetime(2026, 12, 23, 15, 0, tzinfo=timezone.utc)
+    OAUTH = {"accessToken": "t"}
+
+    def setUp(self):
+        super().setUp()
+        self.now = self.START
+        self.fetch = mock.Mock(return_value=self.payload(40))
+        for patch in (mock.patch.object(rw, "now_utc", lambda: self.now),
+                      mock.patch.object(rw, "fetch_quota", self.fetch)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    @staticmethod
+    def payload(percent, resets="2026-12-23T18:00:00Z"):
+        return {"limits": [{"kind": "session", "group": "session", "percent": percent,
+                            "resets_at": resets}]}
+
+    def later(self, seconds):
+        self.now += timedelta(seconds=seconds)
+
+    def read(self):
+        return rw.quota_report(self.OAUTH)
+
+    def collect(self):
+        with mock.patch.object(rw, "read_credentials",
+                               return_value={"claudeAiOauth": self.OAUTH}):
+            return rw.collect("s1", "/tmp/nowhere", None, new_session=True)
+
+
+class QuotaCache(Cached):
+
+    def test_two_calls_inside_the_ttl_make_one_fetch(self):
+        first = self.read()
+        self.later(119)
+        second = self.read()
+        self.assertEqual(self.fetch.call_count, 1)
+        self.assertEqual((first["cached"], first["stale"]), (False, False))
+        self.assertEqual((second["cached"], second["stale"]), (True, False))
+        self.assertEqual(second["fetched_at"], "2026-12-23T15:00:00+00:00")
+        self.assertIsNone(second["backoff_until"])
+        self.assertEqual(second["session"]["percent"], 40)
+
+    def test_a_reading_past_the_ttl_is_fetched_again(self):
+        self.read()
+        self.later(120)
+        self.assertFalse(self.read()["cached"])
+        self.assertEqual(self.fetch.call_count, 2)
+
+    def test_the_ttl_comes_from_the_environment(self):
+        os.environ["RUNWAY_QUOTA_TTL"] = "600"
+        self.read()
+        self.later(599)
+        self.read()
+        self.assertEqual(self.fetch.call_count, 1)
+
+    def test_the_cache_lives_in_the_config_dir_and_holds_no_token(self):
+        rw.quota_report({"accessToken": "sk-secret"})
+        cache = rw.quota_cache_path()
+        self.assertEqual(cache.parent, self.home / "runway")
+        self.assertNotIn("sk-secret", cache.read_text())
+
+    def test_separate_config_dirs_have_separate_caches(self):
+        self.read()
+        with mock.patch.object(rw, "CLAUDE_DIR", self.home / "other"):
+            self.fetch.return_value = self.payload(70)
+            self.assertEqual(self.read()["session"]["percent"], 70)
+        self.assertEqual(self.read()["session"]["percent"], 40)
+        self.assertEqual(self.fetch.call_count, 2)
+
+    def test_two_accounts_never_read_each_others_cache(self):
+        default, alt = self.home / ".claude", self.home / ".claude-alt"
+        percents = {"default-token": 40, "alt-token": 70}
+        self.fetch.side_effect = lambda token: self.payload(percents[token])
+        # Even a runway state dir shared through a symlink must not merge the two.
+        (default / "runway").mkdir(parents=True)
+        alt.mkdir()
+        (alt / "runway").symlink_to(default / "runway")
+        for _ in range(2):
+            for config, token, percent in ((default, "default-token", 40),
+                                           (alt, "alt-token", 70)):
+                with mock.patch.object(rw, "CLAUDE_DIR", config):
+                    quota = rw.quota_report({"accessToken": token})
+                self.assertEqual(quota["session"]["percent"], percent)
+        self.assertEqual(self.fetch.call_count, 2)
+
+    def test_a_corrupt_cache_is_fetched_over(self):
+        (self.home / "runway").mkdir()
+        for text in ("{", "[1]", '{"payload": 3, "fetched_at": "x", "backoff_until": "y"}'):
+            rw.quota_cache_path().write_text(text)
+            self.assertEqual(self.read()["session"]["percent"], 40)
+
+    def test_a_held_lock_serves_the_old_reading_without_a_request(self):
+        self.read()
+        self.later(300)
+        with rw.quota_lock(), mock.patch.object(rw, "LOCK_WAIT", 0):
+            quota = self.read()
+        self.assertEqual(self.fetch.call_count, 1)
+        self.assertEqual((quota["cached"], quota["stale"]), (True, True))
+
+    def test_json_carries_the_cache_fields(self):
+        with mock.patch.object(rw, "read_credentials",
+                               return_value={"claudeAiOauth": self.OAUTH}), \
+             mock.patch.object(rw, "hook_payload", return_value={}), \
+             mock.patch("sys.argv", ["runway.py", "--json", "--no-self-install"]), \
+             mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(rw.main(), 0)
+        quota = json.loads(out.getvalue())["quota"]
+        self.assertEqual({k: quota[k] for k in ("fetched_at", "cached", "stale",
+                                                "backoff_until")},
+                         {"fetched_at": "2026-12-23T15:00:00+00:00", "cached": False,
+                          "stale": False, "backoff_until": None})
+
+
+class ConcurrentFetch(unittest.TestCase):
+    """Real processes, because the lock is what is under test."""
+
+    CHILD = """
+import importlib.util, sys, time
+spec = importlib.util.spec_from_file_location("runway", sys.argv[1])
+rw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rw)
+
+def fetch(token):
+    with open(sys.argv[2], "a") as log:
+        log.write("fetch\\n")
+    time.sleep(0.5)  # long enough for the second process to arrive while the lock is held
+    return {"limits": [{"kind": "session", "group": "session", "percent": 40}]}
+
+rw.fetch_quota = fetch
+print(rw.quota_report({"accessToken": "t"})["cached"])
+"""
+
+    def test_two_processes_make_one_fetch(self):
+        import subprocess
+        with TemporaryDirectory() as tmp:
+            log = Path(tmp) / "fetches"
+            command = [rw.sys.executable, "-c", self.CHILD, str(SCRIPTS / "runway.py"), str(log)]
+            start = lambda: subprocess.Popen(command, stdout=subprocess.PIPE, text=True,
+                                             env=isolated_env(tmp))
+            first = start()
+            deadline = time.monotonic() + 30
+            while not log.exists() and first.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+            second = start()
+            results = [p.communicate(timeout=30)[0].strip() for p in (first, second)]
+            self.assertEqual(results, ["False", "True"])
+            self.assertEqual(log.read_text(), "fetch\n")
 
 
 class Actions(Sandboxed):

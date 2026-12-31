@@ -34,6 +34,7 @@ line while the settings-file hooks are missing or outdated.
 """
 
 import argparse
+import contextlib
 import functools
 import hashlib
 import importlib.util
@@ -50,10 +51,20 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # Windows: readings are still cached, but concurrent callers can both fetch
+    fcntl = None
+
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 SCRIPT = Path(__file__).resolve()
 INSTALLER = SCRIPT.parent / "install-hooks.py"
 KEYCHAIN_SERVICE = "Claude Code-credentials"
+QUOTA_TTL = 120
+# The plugin hooks are killed after 15s, so a request, and a wait on another process's request,
+# both have to end sooner.
+FETCH_TIMEOUT = 8
+LOCK_WAIT = 9
 # The running session's account: Claude Code itself reads $CLAUDE_CONFIG_DIR.
 CLAUDE_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 STATE_FILE = CLAUDE_DIR / "runway" / "state.json"
@@ -171,8 +182,116 @@ def fetch_quota(token):
         "User-Agent": "claude-cli/runway (external, cli)",
         "Accept": "application/json",
     })
-    with urllib.request.urlopen(request, timeout=20) as response:
+    with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT) as response:
         return json.loads(response.read().decode())
+
+
+def quota_cache_path():
+    """This account's cached reading. The name carries a hash of the resolved config dir, so two
+    accounts stay apart even when their runway/ state dirs are one directory."""
+    account = hashlib.sha256(os.path.realpath(CLAUDE_DIR).encode()).hexdigest()[:8]
+    return CLAUDE_DIR / "runway" / f"quota-cache-{account}.json"
+
+
+@contextlib.contextmanager
+def quota_lock():
+    """Hold this account's cache lock, waiting up to LOCK_WAIT. Yields False when another
+    process still holds it. A dir that cannot take a lock file yields True: an uncoordinated
+    request beats no reading."""
+    handle = None
+    try:
+        path = quota_cache_path().with_suffix(".lock")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = path.open("a")
+    except OSError:
+        pass
+    if handle is None or fcntl is None:
+        yield True
+        return
+    with handle:  # closing releases the lock, as does the process dying
+        deadline = time.monotonic() + LOCK_WAIT
+        held = False
+        while not held:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held = True
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.05)
+            except OSError:
+                held = True
+        yield held
+
+
+def read_quota_cache():
+    """The cache as a dict, with any field of the wrong type dropped."""
+    try:
+        cache = json.loads(quota_cache_path().read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(cache, dict):
+        return {}
+    types = {"payload": dict, "fetched_at": (int, float)}
+    return {key: value for key, value in cache.items()
+            if isinstance(value, types.get(key, object))}
+
+
+def write_quota_cache(cache):
+    """Replace the cache atomically, since a caller that gave up on the lock reads it unlocked."""
+    path = quota_cache_path()
+    temporary = path.with_name(f"{path.name}.{os.getpid()}")
+    try:
+        temporary.write_text(json.dumps(cache))
+        os.replace(temporary, path)
+    except OSError:
+        pass
+
+
+def iso_time(epoch):
+    """An epoch time as a UTC ISO timestamp, or None."""
+    if not epoch:
+        return None
+    return datetime.fromtimestamp(epoch, timezone.utc).isoformat(timespec="seconds")
+
+
+def quota_ttl():
+    """Seconds a reading is served without a request: RUNWAY_QUOTA_TTL, else QUOTA_TTL."""
+    raw = os.environ.get("RUNWAY_QUOTA_TTL", "").strip()
+    return int(raw) if raw.isdigit() else QUOTA_TTL
+
+
+def reading(cache, cached):
+    """A cache dict as one caller's reading: the payload plus how old and how good it is."""
+    fetched_at = cache.get("fetched_at")
+    age = now_utc().timestamp() - fetched_at if fetched_at else None
+    return {
+        "payload": cache.get("payload") if fetched_at else None,
+        "fetched_at": iso_time(fetched_at),
+        "cached": cached,
+        "stale": cached and not (age is not None and age < quota_ttl()),
+        "backoff_until": None,
+    }
+
+
+def usage_reading(token):
+    """This account's usage reading, shared by every process: at most one request per TTL."""
+    with quota_lock() as held:
+        cache = read_quota_cache()
+        now = now_utc().timestamp()
+        fetched_at = cache.get("fetched_at")
+        if fetched_at and cache.get("payload") is not None and 0 <= now - fetched_at < quota_ttl():
+            return reading(cache, cached=True)
+        if not held:
+            if cache.get("payload") is None:
+                raise OSError("another process is still fetching")
+            return reading(cache, cached=True)
+        payload = fetch_quota(token)
+        if not isinstance(payload, dict):
+            raise ValueError("the reply is not a JSON object")
+        cache = {"payload": payload, "fetched_at": now_utc().timestamp()}
+        write_quota_cache(cache)
+        return reading(cache, cached=False)
 
 
 def minutes_until(stamp):
@@ -256,7 +375,8 @@ def stop_work_enabled():
 
 def quota_report(oauth):
     """Turn the usage payload into every bucket that reports a percent, plus a verdict level."""
-    payload = fetch_quota(oauth["accessToken"])
+    shared = usage_reading(oauth["accessToken"])
+    payload = shared.pop("payload")
     buckets = []
     for raw in payload.get("limits", []):
         if raw.get("percent") is None:
@@ -284,6 +404,7 @@ def quota_report(oauth):
         "buckets": buckets,
         "session": session,
         "level": worst([b["level"] for b in buckets]),
+        **shared,
     }
 
 
