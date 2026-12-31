@@ -212,7 +212,8 @@ sha256(dir)>`. This naming was observed on a real machine; it is not documented.
 Every process on an account shares one reading, cached in
 `<config dir>/runway/quota-cache-<hash of the resolved config dir>.json`, so two config dirs
 never read each other's figures. A reading younger than `RUNWAY_QUOTA_TTL` seconds (default 120)
-is served without a request, and a lock keeps concurrent callers to one request.
+is served without a request, and a lock keeps concurrent callers to one request. A caller that
+stops waiting on the lock serves the old reading and says its age in `errors`.
 
 A 429 stops all requests until its `Retry-After`, or without one for 2, 4, 8, ... minutes, and
 never for more than 30. Any other failure stops them for 1 minute. Meanwhile the last good reading is served and

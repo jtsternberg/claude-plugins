@@ -337,7 +337,7 @@ class QuotaUnavailable(Exception):
         self.backoff_until = backoff_until
 
 
-def reading(cache, cached):
+def reading(cache, cached, gave_up=False):
     """A cache dict as one caller's reading: the payload plus how old and how good it is."""
     now = now_utc().timestamp()
     fetched_at = cache.get("fetched_at")
@@ -347,13 +347,17 @@ def reading(cache, cached):
     if not fetched_at or cache.get("payload") is None:
         raise QuotaUnavailable(error or "usage endpoint busy: another process is still fetching",
                                backoff_until)
+    expired = not 0 <= now - fetched_at < quota_ttl()
+    errors = [error] if error else []
+    if gave_up and expired:
+        errors.append(f"usage reading is cached, {max(0, int((now - fetched_at) // 60))} min old")
     return {
         "payload": cache["payload"],
         "fetched_at": iso_time(fetched_at),
         "cached": cached,
-        "stale": cached and (backing_off or not 0 <= now - fetched_at < quota_ttl()),
+        "stale": cached and (backing_off or expired),
         "backoff_until": backoff_until,
-        "error": error,
+        "errors": errors,
     }
 
 
@@ -373,7 +377,7 @@ def usage_reading(token):
         fresh = fetched_at and cache.get("payload") is not None \
             and 0 <= now - fetched_at < quota_ttl()
         if fresh or not held or cache.get("next_call_at", 0) > now:
-            return reading(cache, cached=True)
+            return reading(cache, cached=True, gave_up=not held)
         try:
             payload = bounded_fetch(token)
             if not isinstance(payload, dict):
@@ -935,9 +939,7 @@ def collect(session_id, cwd, limit_override, hook_model=None, new_session=False)
     else:
         try:
             report["quota"] = quota_report(oauth)
-            error = report["quota"].pop("error", None)
-            if error:
-                report["errors"].append(error)
+            report["errors"] += report["quota"].pop("errors", [])
         except QuotaUnavailable as error:
             report["errors"].append(str(error))
             if error.backoff_until:

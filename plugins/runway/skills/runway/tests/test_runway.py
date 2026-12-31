@@ -822,6 +822,19 @@ class BackOff(Cached):
                          ["usage endpoint failed: no reply within 0.1 seconds"])
         self.assertEqual(report["quota"]["session"]["percent"], 40)
 
+    def give_up_on_the_lock(self):
+        with rw.quota_lock(), mock.patch.object(rw, "LOCK_WAIT", 0):
+            return self.collect()
+
+    def test_giving_up_on_the_lock_says_how_old_the_reading_is(self):
+        self.read()
+        self.later(60)
+        self.assertEqual(self.give_up_on_the_lock()["errors"], [])
+        self.later(360)
+        report = self.give_up_on_the_lock()
+        self.assertEqual(report["errors"], ["usage reading is cached, 7 min old"])
+        self.assertNotIn("errors", report["quota"])
+
     def test_an_expired_token_keeps_its_hint(self):
         self.break_fetch(code=401)
         self.assertIn("run `claude` to refresh", self.collect()["errors"][0])
