@@ -189,6 +189,7 @@ Override any level with an environment variable, either in the `env` block of
 RUNWAY_CONTEXT_NOTICE   RUNWAY_CONTEXT_WRAP_UP   RUNWAY_CONTEXT_STOP
 RUNWAY_QUOTA_NOTICE     RUNWAY_QUOTA_WRAP_UP     RUNWAY_QUOTA_STOP
 RUNWAY_RESET_SOON_MINUTES   # refill-is-close window, default 10
+RUNWAY_QUOTA_TTL            # seconds a quota reading is shared before a new request, default 120
 RUNWAY_CONTEXT_LIMIT        # context window size, when the model guess is wrong
 RUNWAY_STOP_WORK            # set to pause until the reset at quota wrap_up/stop instead of working to the 429
 ```
@@ -207,6 +208,17 @@ Every `~/.claude` path in this section means the running session's config dir:
 `$CLAUDE_CONFIG_DIR` when it is set, so a second account reports its own quota and context.
 Under a non-default config dir the Keychain item is `Claude Code-credentials-<first 8 hex of
 sha256(dir)>`. This naming was observed on a real machine; it is not documented.
+
+Every process on an account shares one reading, cached in
+`<config dir>/runway/quota-cache-<hash of the resolved config dir>.json`, so two config dirs
+never read each other's figures. A reading younger than `RUNWAY_QUOTA_TTL` seconds (default 120)
+is served without a request, and a lock keeps concurrent callers to one request.
+
+A 429 stops all requests until its `Retry-After`, or without one for 2, 4, 8, ... minutes, capped
+at 30. Any other failure stops them for 1 minute. Meanwhile the last good reading is served and
+marked stale, and a bucket whose reset has passed since it was read is graded `ok`. The `quota`
+block of `--json` carries `fetched_at`, `cached`, `stale` and `backoff_until`; with nothing
+cached, `quota` is null and `quota_backoff_until` says when the next request can go out.
 
 Context comes from the `usage` block on the newest assistant message in
 `~/.claude/projects/<slug>/<session-id>.jsonl`. Input plus cache-read plus cache-write tokens is

@@ -117,6 +117,9 @@ Do not commit, stash, or revert anything as part of pausing or handing off unles
 
 ## Reading the numbers honestly
 
+- Quota readings are shared by every process on the account. "(cached N min ago)" gives the age,
+  and "(endpoint backing off until HH:MM)" means requests are paused after a failure, so the
+  figure is the last good one. Running the script again before then returns the same figure.
 - The context figure comes from the previous assistant turn, because the transcript is written
   after a turn ends. It lags by whatever the current turn has added - treat it as a floor.
 - The context window size comes from the model, and the only place the resolved model id appears
