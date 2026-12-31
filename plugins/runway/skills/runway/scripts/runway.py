@@ -69,6 +69,8 @@ QUOTA_TTL = 120
 KEYCHAIN_TIMEOUT = 2
 FETCH_TIMEOUT = 8
 LOCK_WAIT = 4
+# What one call may take in all, leaving the rest of the 15s for starting python.
+CALL_BUDGET = 14
 # `security` exits with this when there is no such item, which is an answer.
 KEYCHAIN_NO_ITEM = 44
 # Seconds without a request: after a 429 with no Retry-After, doubling to the cap; after any
@@ -76,6 +78,8 @@ KEYCHAIN_NO_ITEM = 44
 RATE_LIMIT_BACKOFF = 120
 RATE_LIMIT_BACKOFF_CAP = 30 * 60
 ERROR_BACKOFF = 60
+# After a 401, for callers holding the refused token only: a refreshed login asks at once.
+AUTH_BACKOFF = 60
 # The running session's account: Claude Code itself reads $CLAUDE_CONFIG_DIR.
 CLAUDE_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 STATE_FILE = CLAUDE_DIR / "runway" / "state.json"
@@ -288,7 +292,7 @@ def read_quota_cache():
         return {}
     number = (int, float)
     types = {"payload": dict, "fetched_at": number, "next_call_at": number, "failures": int,
-             "error": str}
+             "error": str, "auth_token": str, "auth_until": number}
     cache = {key: value for key, value in cache.items()
              if isinstance(value, types.get(key, object))}
     if not iso_time(cache.get("fetched_at")):
@@ -337,14 +341,30 @@ def retry_after_seconds(headers, now):
     return seconds if seconds > 0 else None
 
 
-def record_failure(cache, error, now):
+def fingerprint(token):
+    """Tells tokens apart in the shared cache without storing one."""
+    return hashlib.sha256(token.encode()).hexdigest()[:12]
+
+
+def auth_blocked_until(cache, token):
+    """When the back-off a 401 earned this token ends, or 0 when it has none."""
+    if not token or cache.get("auth_token") != fingerprint(token):
+        return 0
+    return cache.get("auth_until", 0)
+
+
+def record_failure(cache, error, now, token, note=""):
     """Add the back-off a failed request earns, leaving the good reading in place."""
     code = getattr(error, "code", None)
     if code is None:
         cache["error"] = f"usage endpoint failed: {error}"
     else:
         hint = " (token expired, run `claude` to refresh)" if code == 401 else ""
-        cache["error"] = f"usage endpoint returned HTTP {code}{hint}"
+        cache["error"] = f"usage endpoint returned HTTP {code}{hint}{note}"
+    if code == 401:  # the login's fault, not the endpoint's: other tokens are not held back
+        cache["auth_token"] = fingerprint(token)
+        cache["auth_until"] = now + AUTH_BACKOFF
+        return
     wait = ERROR_BACKOFF
     if code == 429:
         cache["failures"] = cache.get("failures", 0) + 1
@@ -361,12 +381,13 @@ class QuotaUnavailable(Exception):
         self.backoff_until = backoff_until
 
 
-def reading(cache, cached, gave_up=False):
+def reading(cache, cached, gave_up=False, token=None):
     """A cache dict as one caller's reading: the payload plus how old and how good it is."""
     now = now_utc().timestamp()
     fetched_at = cache.get("fetched_at")
-    backing_off = cache.get("next_call_at", 0) > now
-    backoff_until = iso_time(cache["next_call_at"]) if backing_off else None
+    next_call_at = max(cache.get("next_call_at", 0), auth_blocked_until(cache, token))
+    backing_off = next_call_at > now
+    backoff_until = iso_time(next_call_at) if backing_off else None
     error = cache.get("error")  # a success clears it, so it outlives the back-off until then
     if not fetched_at or cache.get("payload") is None:
         raise QuotaUnavailable(error or "usage endpoint busy: another process is still fetching",
@@ -385,31 +406,64 @@ def reading(cache, cached, gave_up=False):
     }
 
 
-def usage_reading(token):
+def request_usage(token):
+    """One bounded request, whose reply has to be a JSON object."""
+    payload = bounded_fetch(token)
+    if not isinstance(payload, dict):
+        raise ValueError("the reply is not a JSON object")
+    return payload
+
+
+def current_token():
+    """The login's access token as it is now, or None when it cannot be read."""
+    try:
+        blob = read_credentials()
+    except LoginUnreadable:
+        return None
+    return ((blob or {}).get("claudeAiOauth") or {}).get("accessToken")
+
+
+def usage_reading(token, started=None):
     """This account's usage reading, shared by every process: at most one request per TTL, and
-    none while a failed one is backing off."""
+    none while a failed one is backing off. `started` is the time.monotonic() at which the
+    caller began spending CALL_BUDGET."""
+    started = time.monotonic() if started is None else started
     with quota_lock() as held:
         cache = read_quota_cache()
         now = now_utc().timestamp()
         # A clock stepped back leaves a wait longer than any that is recorded. It is written back,
         # or the limit would move with the clock and never run out.
-        if cache.get("next_call_at", 0) > now + RATE_LIMIT_BACKOFF_CAP:
-            cache["next_call_at"] = now + RATE_LIMIT_BACKOFF_CAP
-            if held:
-                write_quota_cache(cache)
+        for key, cap in (("next_call_at", RATE_LIMIT_BACKOFF_CAP), ("auth_until", AUTH_BACKOFF)):
+            if cache.get(key, 0) > now + cap:
+                cache[key] = now + cap
+                if held:
+                    write_quota_cache(cache)
         fetched_at = cache.get("fetched_at")
         fresh = fetched_at and cache.get("payload") is not None \
             and 0 <= now - fetched_at < quota_ttl()
-        if fresh or not held or cache.get("next_call_at", 0) > now:
-            return reading(cache, cached=True, gave_up=not held)
+        blocked = max(cache.get("next_call_at", 0), auth_blocked_until(cache, token)) > now
+        if fresh or not held or blocked:
+            return reading(cache, cached=True, gave_up=not held, token=token)
+        note = ""
         try:
-            payload = bounded_fetch(token)
-            if not isinstance(payload, dict):
-                raise ValueError("the reply is not a JSON object")
+            try:
+                payload = request_usage(token)
+            except urllib.error.HTTPError as refused:
+                if refused.code != 401:
+                    raise
+                # Claude Code may have renewed the login since it was read.
+                if time.monotonic() - started + KEYCHAIN_TIMEOUT + FETCH_TIMEOUT > CALL_BUDGET:
+                    note = "; not retried, no time left in the hook"
+                    raise
+                newer = current_token()
+                if not newer or newer == token:
+                    raise
+                token = newer
+                payload = request_usage(token)
         except (OSError, ValueError, http.client.HTTPException) as error:
-            record_failure(cache, error, now_utc().timestamp())
+            record_failure(cache, error, now_utc().timestamp(), token, note)
             write_quota_cache(cache)
-            return reading(cache, cached=True)
+            return reading(cache, cached=True, token=token)
         cache = {"payload": payload, "fetched_at": now_utc().timestamp()}
         write_quota_cache(cache)
         return reading(cache, cached=False)
@@ -494,11 +548,11 @@ def stop_work_enabled():
     return os.environ.get("RUNWAY_STOP_WORK", "").strip().lower() not in ("", "0", "false", "no")
 
 
-def quota_report(oauth):
+def quota_report(oauth, started=None):
     """Turn the usage payload into every bucket that reports a percent, plus a verdict level.
     With no token, from whatever is cached."""
     token = oauth.get("accessToken")
-    shared = usage_reading(token) if token else reading(read_quota_cache(), cached=True)
+    shared = usage_reading(token, started) if token else reading(read_quota_cache(), cached=True)
     payload = shared.pop("payload")
     buckets = []
     for raw in payload.get("limits", []):
@@ -960,6 +1014,7 @@ def collect(session_id, cwd, limit_override, hook_model=None, new_session=False)
     report = {"quota": None, "context": None, "actions": [], "notes": [], "level": "ok",
               "armed_quiet": False, "setup": [], "errors": []}
     oauth, unreadable = {}, False
+    started = time.monotonic()
     try:
         oauth = (read_credentials() or {}).get("claudeAiOauth") or {}
     except LoginUnreadable as error:
@@ -969,7 +1024,7 @@ def collect(session_id, cwd, limit_override, hook_model=None, new_session=False)
         report["errors"].append("no OAuth token found; run `claude` and sign in")
     else:
         try:
-            report["quota"] = quota_report(oauth)
+            report["quota"] = quota_report(oauth, started)
             report["errors"] += report["quota"].pop("errors", [])
         except QuotaUnavailable as error:
             if not unreadable:  # with no token, "nothing cached" adds nothing

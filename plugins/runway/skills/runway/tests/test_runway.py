@@ -806,7 +806,9 @@ class BackOff(Cached):
         hooks = json.loads((SCRIPTS.parents[2] / "hooks" / "hooks.json").read_text())["hooks"]
         budget = min(h["timeout"] for groups in hooks.values() for g in groups for h in g["hooks"])
         # under it, not at it: starting python takes some too
-        self.assertLess(rw.KEYCHAIN_TIMEOUT + rw.LOCK_WAIT + rw.FETCH_TIMEOUT, budget)
+        self.assertLessEqual(rw.KEYCHAIN_TIMEOUT + rw.LOCK_WAIT + rw.FETCH_TIMEOUT,
+                             rw.CALL_BUDGET)
+        self.assertLess(rw.CALL_BUDGET, budget)
         self.assertLessEqual(rw.LOCK_WAIT, 4)
 
     def test_a_request_that_takes_too_long_is_given_up_on(self):
@@ -911,6 +913,122 @@ class UnreadableKeychain(Cached):
         report = self.collect_with_keychain(side_effect=self.TIMEOUT)
         self.assertEqual(report["errors"], [])
         self.assertEqual(report["quota"]["session"]["percent"], 40)
+
+
+class Unauthorized(Cached):
+    """The endpoint refuses every token in self.dead; the keychain hands out self.logins."""
+
+    MESSAGE = "usage endpoint returned HTTP 401 (token expired, run `claude` to refresh)"
+
+    def setUp(self):
+        super().setUp()
+        self.read()  # a good cached reading, made with "t"
+        self.later(300)
+        self.fetch.reset_mock()
+        self.dead = {"t"}
+        self.fetch.side_effect = self.answer
+
+    def answer(self, token):
+        if token in self.dead:
+            error = urllib.error.HTTPError(rw.USAGE_URL, 401, "no", {}, None)
+            self.addCleanup(error.close)
+            raise error
+        return self.payload(60)
+
+    def call(self, *logins):
+        """One caller, given these keychain answers in turn (the last one repeats)."""
+        answers = [login if isinstance(login, Exception)
+                   else {"claudeAiOauth": {"accessToken": login}} for login in logins or ("t",)]
+
+        def keychain():
+            answer = answers.pop(0) if len(answers) > 1 else answers[0]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        with mock.patch.object(rw, "read_credentials", side_effect=keychain):
+            return rw.collect("s1", "/tmp/nowhere", None, new_session=True)
+
+    def requests(self):
+        return [c.args[0] for c in self.fetch.call_args_list]
+
+    def cache(self):
+        return json.loads(rw.quota_cache_path().read_text())
+
+    def test_a_different_keychain_token_retries_once_and_succeeds(self):
+        report = self.call("t", "new")
+        self.assertEqual(self.requests(), ["t", "new"])
+        self.assertEqual((report["errors"], report["quota"]["session"]["percent"]), ([], 60))
+        self.assertEqual(set(self.cache()), {"payload", "fetched_at"})
+
+    def test_the_same_token_is_not_retried_and_the_good_reading_stays(self):
+        report = self.call("t")
+        self.assertEqual(self.requests(), ["t"])
+        self.assertEqual(report["errors"], [self.MESSAGE])
+        self.assertEqual(report["quota"]["session"]["percent"], 40)
+        cache = self.cache()
+        self.assertEqual((cache["payload"], cache["error"]), (self.payload(40), self.MESSAGE))
+        self.assertNotIn("next_call_at", cache)
+        self.assertNotIn("failures", cache)
+
+    def test_it_backs_that_token_off_for_a_minute(self):
+        self.call("t")
+        self.later(59)
+        report = self.call("t")
+        self.assertEqual(self.requests(), ["t"])
+        self.assertEqual(report["errors"], [self.MESSAGE])
+        self.assertTrue(report["quota"]["stale"])
+        self.assertEqual(report["quota"]["backoff_until"], "2026-12-23T15:06:00+00:00")
+        self.later(1)
+        self.call("t")
+        self.assertEqual(self.requests(), ["t", "t"])
+
+    def test_a_new_token_is_not_held_by_the_back_off(self):
+        self.call("t")
+        report = self.call("new")
+        self.assertEqual(self.requests(), ["t", "new"])
+        self.assertEqual((report["errors"], report["quota"]["session"]["percent"]), ([], 60))
+
+    def test_a_retry_that_is_refused_too_backs_the_new_token_off(self):
+        self.dead = {"t", "new"}
+        self.assertEqual(self.call("t", "new")["errors"], [self.MESSAGE])
+        self.call("new")
+        self.assertEqual(self.requests(), ["t", "new"])
+
+    def test_the_fingerprint_is_not_the_token(self):
+        for token in ("t", "sk-ant-oat01-" + "a" * 90, "abcdef012345"):
+            with self.subTest(token=token[:12]):
+                mark = rw.fingerprint(token)
+                self.assertNotEqual(mark, token)
+                if len(token) > 1:  # a one-letter stand-in can turn up in any hex
+                    self.assertNotIn(token, mark)
+        secret = "sk-ant-oat01-secret"
+        self.dead = {secret}
+        self.call(secret)
+        self.assertNotIn(secret, rw.quota_cache_path().read_text())
+        self.assertEqual(self.cache()["auth_token"], rw.fingerprint(secret))
+
+    def test_no_time_left_skips_the_retry_and_says_so(self):
+        with mock.patch.object(rw, "CALL_BUDGET", 0):
+            report = self.call("t", "new")
+        self.assertEqual(self.requests(), ["t"])
+        self.assertEqual(report["errors"],
+                         [self.MESSAGE + "; not retried, no time left in the hook"])
+
+    def test_an_unreadable_keychain_on_the_re_read_reports_the_401(self):
+        report = self.call("t", rw.LoginUnreadable("no answer"))
+        self.assertEqual((self.requests(), report["errors"]), (["t"], [self.MESSAGE]))
+
+    def test_a_clock_stepped_back_does_not_stretch_the_back_off(self):
+        self.call("t")
+        self.later(-3600)
+        cache = self.cache()
+        del cache["payload"]
+        rw.quota_cache_path().write_text(json.dumps(cache))
+        self.call("t")
+        self.later(60)
+        self.call("t")
+        self.assertEqual(self.requests(), ["t", "t"])
 
 
 class QuotaNotes(Cached):

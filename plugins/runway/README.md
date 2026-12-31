@@ -201,8 +201,12 @@ be repeated here. `RUNWAY_CONTEXT_LIMIT` wins when both are set.
 
 Quota comes from `GET https://api.anthropic.com/api/oauth/usage`, authorised with the OAuth token
 Claude Code already stores: the macOS Keychain item `Claude Code-credentials`, or
-`~/.claude/.credentials.json` on other platforms. The script only reads, and sends nothing
-anywhere else.
+`~/.claude/.credentials.json` on other platforms. On macOS that file is used only when the
+Keychain gives nothing and the file's login has not expired. The script only reads, and sends
+nothing anywhere else.
+
+A Keychain that does not answer within 2 seconds, with no usable file, is reported as `login
+unreadable (keychain did not answer)`. The cached reading is served and the cache is not written.
 
 Every `~/.claude` path in this section means the running session's config dir:
 `$CLAUDE_CONFIG_DIR` when it is set, so a second account reports its own quota and context.
@@ -216,7 +220,10 @@ is served without a request, and a lock keeps concurrent callers to one request.
 stops waiting on the lock serves the old reading and says its age in `errors`.
 
 A 429 stops all requests until its `Retry-After`, or without one for 2, 4, 8, ... minutes, and
-never for more than 30. Any other failure stops them for 1 minute. Meanwhile the last good reading is served and
+never for more than 30. A 401 makes the script read the login again and retry once if the token
+changed and the hook has time left. A 401 that stands stops requests for 1 minute, only for callers
+holding that token; the cache stores a hash prefix of it, never the token. Any other failure stops
+them for 1 minute. Meanwhile the last good reading is served and
 marked stale, and a bucket whose reset has passed since it was read shows 0% used. The `quota`
 block of `--json` carries `fetched_at`, `cached`, `stale` and `backoff_until`; with nothing
 cached, `quota` is null and `quota_backoff_until` says when the next request can go out.
