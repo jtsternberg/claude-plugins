@@ -302,6 +302,127 @@ out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
 check "box text unchanged from before the submit is not ours → no Enter" $? \
   "out=$out herdr calls: $(tr -d '\\' < "$t/herdr.log")"
 
+# The Enter goes out only on an EXPLICIT idle/done read. An `agent get` that fails
+# (a dropped ssh hop on --remote) reads as an empty status, which is not idle.
+t=$(new_env)
+SID="herdr-park-9"; NONCE="cc99dd00ee11ff22"
+TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
+printf '[CALL_ID: %s]\nwork\nmore\n' "$NONCE" > "$t/payload.md"
+printf '%s' "$SID" > "$t/state/session_id"
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_TRANSCRIPT="$TRANS" \
+      HERDR_STUB_PROMPT_PARKS=1 HERDR_STUB_GONE_AFTER=1 \
+      bash "$HERDR_PROMPT" --agent hotline-p-9 --payload-file "$t/payload.md" \
+        --call-id "$NONCE" --cwd "$t/target" --session "$SID" 2>/dev/null)
+[[ "$(jq -r '.delivered' <<<"$out" 2>/dev/null)" == "false" ]] \
+  && ! grep -q 'send-keys' "$t/herdr.log" 2>/dev/null
+check "parked box but the status probe FAILS → no Enter, undelivered as before" $? \
+  "out=$out herdr calls: $(tr -d '\\' < "$t/herdr.log")"
+
+t=$(new_env)
+SID="herdr-park-10"; NONCE="dd00ee11ff22aa33"
+TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
+printf '[CALL_ID: %s]\nwork\nmore\n' "$NONCE" > "$t/payload.md"
+printf '%s' "$SID" > "$t/state/session_id"
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_TRANSCRIPT="$TRANS" \
+      HERDR_STUB_PROMPT_PARKS=1 HERDR_STUB_STATUS=unknown \
+      bash "$HERDR_PROMPT" --agent hotline-p-10 --payload-file "$t/payload.md" \
+        --call-id "$NONCE" --cwd "$t/target" --session "$SID" 2>/dev/null)
+! grep -q 'send-keys' "$t/herdr.log" 2>/dev/null
+check "parked box but herdr reads the agent 'unknown' → no Enter" $? \
+  "out=$out herdr calls: $(tr -d '\\' < "$t/herdr.log")"
+
+# A split delivery whose BODY never arrived: the invocation line alone sits in the
+# box with the nonce on it. An Enter would submit bare ringing with no work order.
+t=$(new_env)
+SID="herdr-park-11"; NONCE="ee11ff22aa33bb44"
+TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
+{ printf '/hotline:hotline-ringing [CALL_ID: %s] [MODE: work_order]\n' "$NONCE"
+  printf 'line one\nline two\nthe last line of the order\n'; } > "$t/payload.md"
+printf '%s' "$SID" > "$t/state/session_id"
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_TRANSCRIPT="$TRANS" \
+      HERDR_STUB_PROMPT_DROPS=1 \
+      bash "$HERDR_PROMPT" --agent hotline-p-11 --payload-file "$t/payload.md" \
+        --call-id "$NONCE" --cwd "$t/target" --session "$SID" --first-contact 2>/dev/null)
+[[ "$(jq -r '.delivered' <<<"$out" 2>/dev/null)" == "false" \
+   && "$(jq -r '.sent' <<<"$out" 2>/dev/null)" == "true" ]] \
+  && ! grep -q 'send-keys' "$t/herdr.log" 2>/dev/null
+check "split delivery with the invocation line alone in the box (body lost) → no Enter, undelivered" $? \
+  "out=$out herdr calls: $(tr -d '\\' < "$t/herdr.log")"
+
+# …while a body drawn INLINE (short enough not to collapse) is evidence too: its
+# last line is in the box.
+t=$(new_env)
+SID="herdr-park-12"; NONCE="ff22aa33bb44cc55"
+TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
+{ printf '/hotline:hotline-ringing [CALL_ID: %s] [MODE: work_order]\n' "$NONCE"
+  printf 'line one\nline two\nthe last line of the order\n'; } > "$t/payload.md"
+printf '%s' "$SID" > "$t/state/session_id"
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_TRANSCRIPT="$TRANS" \
+      HERDR_STUB_PROMPT_PARKS=1 HERDR_STUB_BOX_INLINE=1 \
+      bash "$HERDR_PROMPT" --agent hotline-p-12 --payload-file "$t/payload.md" \
+        --call-id "$NONCE" --cwd "$t/target" --session "$SID" --first-contact 2>/dev/null)
+[[ "$(jq -r '.delivered' <<<"$out" 2>/dev/null)" == "true" \
+   && "$(jq -r '.retried_enter' <<<"$out" 2>/dev/null)" == "true" ]]
+check "split delivery parked with its body drawn inline → one Enter, delivered" $? \
+  "out=$out herdr calls: $(tr -d '\\' < "$t/herdr.log")"
+
+# A scrolled-back viewport is not the live box.
+t=$(new_env)
+SID="herdr-park-13"; NONCE="aa33bb44cc55dd66"
+TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
+printf '[CALL_ID: %s]\nwork\nmore\n' "$NONCE" > "$t/payload.md"
+printf '%s' "$SID" > "$t/state/session_id"
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_TRANSCRIPT="$TRANS" \
+      HERDR_STUB_PROMPT_PARKS=1 HERDR_STUB_SCREEN_EXTRA="Jump to bottom" \
+      bash "$HERDR_PROMPT" --agent hotline-p-13 --payload-file "$t/payload.md" \
+        --call-id "$NONCE" --cwd "$t/target" --session "$SID" 2>/dev/null)
+! grep -q 'send-keys' "$t/herdr.log" 2>/dev/null
+check "a scrolled viewport (Jump to bottom) → no Enter" $? \
+  "out=$out herdr calls: $(tr -d '\\' < "$t/herdr.log")"
+
+# --- How often the box is looked at (remote cost) -----------------------------
+# A paste that submits normally lands inside the grace period, so the box is never
+# read after the submit: a parked-looking screen at tick 20 (6s) is left alone.
+t=$(new_env)
+SID="herdr-grace-1"; NONCE="bb44cc55dd66ee77"
+TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
+stub_late_landing "$t" "$TRANS" "$NONCE" 20
+printf '[CALL_ID: %s]\nwork\nmore\n' "$NONCE" > "$t/payload.md"
+printf '%s' "$SID" > "$t/state/session_id"
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HOTLINE_HERDR_FIRST_CONFIRM_TRIES= \
+      HERDR_STUB_PROMPT_PARKS=1 \
+      bash "$HERDR_PROMPT" --agent hotline-g-1 --payload-file "$t/payload.md" \
+        --call-id "$NONCE" --cwd "$t/target" --session "$SID" --first-contact 2>/dev/null)
+log=$(tr -d '\\' < "$t/herdr.log")
+[[ "$(jq -r '.delivered' <<<"$out" 2>/dev/null)" == "true" \
+   && "$(grep -c 'agent read hotline-g-1 --source visible' <<<"$log")" == "1" ]] \
+  && ! grep -q 'send-keys' <<<"$log"
+check "a nonce landing at 6s (inside the 8s grace) → no box read after the submit, no Enter" $? \
+  "out=$out ticks=$(cat "$t/ticks.count" 2>/dev/null) herdr calls: $log"
+
+# The full 300-poll budget with nothing parked looks at the box at most 3 times.
+t=$(new_env)
+SID="herdr-grace-2"; NONCE="cc55dd66ee77ff88"
+TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
+stub_late_landing "$t" "$TRANS" "$NONCE" 0
+printf '[CALL_ID: %s]\nwork\n' "$NONCE" > "$t/payload.md"
+printf '%s' "$SID" > "$t/state/session_id"
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HOTLINE_HERDR_FIRST_CONFIRM_TRIES= \
+      bash "$HERDR_PROMPT" --agent hotline-g-2 --payload-file "$t/payload.md" \
+        --call-id "$NONCE" --cwd "$t/target" --session "$SID" --first-contact 2>/dev/null)
+log=$(tr -d '\\' < "$t/herdr.log")
+reads=$(grep -c 'agent read hotline-g-2 --source visible' <<<"$log")
+[[ "$reads" == "4" ]]
+check "a full first-contact budget reads the box 3 times after the submit (plus the baseline)" $? \
+  "visible reads=$reads herdr calls: $log"
+
 # --- A slash command with a body is delivered in TWO writes (claude-plugins-fvhx) --
 # One atomic `agent prompt` collapses the multi-line paste, the invocation stops being
 # the literal start of the input, and the callee reads the work order as plain text:

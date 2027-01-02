@@ -193,6 +193,11 @@ trap cleanup EXIT
 #   HERDR_STUB_READ_FAIL=1    `agent read` returns a server error
 #   HERDR_STUB_PROMPT_PARKS=N the first N `agent prompt` calls lose their Enter: the
 #                             text stays in the input box, unsubmitted
+#   HERDR_STUB_PROMPT_DROPS=N the first N `agent prompt` calls are acknowledged and
+#                             put nothing in the box (a split delivery's lost body)
+#   HERDR_STUB_BOX_INLINE=1   unsubmitted multi-line text is drawn line by line, not
+#                             collapsed into a `[Pasted text` placeholder
+#   HERDR_STUB_SCREEN_EXTRA   a line appended under a drawn box (e.g. Jump to bottom)
 #   HERDR_STUB_SENDKEYS_FAIL=1 `agent send-keys` returns a server error
 #   HERDR_STUB_ENTER_LOST=1   `agent send-keys … Enter` is acknowledged but submits
 #                             nothing
@@ -441,12 +446,21 @@ case "$1 ${2:-}" in
     [[ "${HERDR_STUB_READ_FAIL:-}" == "1" ]] && err agent_read_failed "no such agent"
     if [[ -n "${HERDR_STUB_SCREEN:-}" ]]; then cat "$HERDR_STUB_SCREEN"
     elif [[ -s "$ST/box" ]]; then
-      # Unsubmitted text, drawn as Claude Code draws it: the first line after the
-      # glyph, the rest collapsed into a paste placeholder on the next row.
+      # Unsubmitted text, drawn as Claude Code draws it: between two rules, the
+      # first line after the glyph, the rest collapsed into a paste placeholder on
+      # the next row (or, with HERDR_STUB_BOX_INLINE=1, drawn line by line).
+      _rule='\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80'
+      printf "$_rule\\n"
       printf '\xe2\x9d\xaf\xc2\xa0%s\n' "$(head -1 "$ST/box")"
       _rest=$(( $(wc -l < "$ST/box") ))
-      [[ "$_rest" -gt 0 ]] && printf '  [Pasted text #1 +%s lines]\n' "$_rest"
+      if [[ "$_rest" -gt 0 && "${HERDR_STUB_BOX_INLINE:-}" == "1" ]]; then
+        tail -n +2 "$ST/box" | sed 's/^/  /'; printf '\n'
+      elif [[ "$_rest" -gt 0 ]]; then
+        printf '  [Pasted text #1 +%s lines]\n' "$_rest"
+      fi
+      printf "$_rule\\n"
       printf '  \xe2\x8f\xb5\xe2\x8f\xb5 bypass permissions on (shift+tab to cycle)\n'
+      [[ -n "${HERDR_STUB_SCREEN_EXTRA:-}" ]] && printf '%s\n' "$HERDR_STUB_SCREEN_EXTRA"
     else printf '\xe2\x9d\xaf\xc2\xa0\n'; fi
     exit 0 ;;
 
@@ -463,6 +477,11 @@ case "$1 ${2:-}" in
     # The lost Enter: the text lands in the box and stays there, unsubmitted.
     PROMPTS=0; [[ -f "$ST/prompts" ]] && PROMPTS=$(cat "$ST/prompts")
     PROMPTS=$((PROMPTS + 1)); echo "$PROMPTS" > "$ST/prompts"
+    # The lost body: acknowledged, and nothing reaches the box.
+    if [[ "$PROMPTS" -le "${HERDR_STUB_PROMPT_DROPS:-0}" ]]; then
+      echo '{"id":"cli:agent:prompt","result":{"submitted":true}}'
+      exit 0
+    fi
     if [[ "$PROMPTS" -le "${HERDR_STUB_PROMPT_PARKS:-0}" ]]; then
       printf '%s' "$4" >> "$ST/box"
       echo '{"id":"cli:agent:prompt","result":{"submitted":true}}'

@@ -100,11 +100,12 @@
 # first contacts of 40-46 KB in a row sat in the box — `❯ /hotline:hotline-ringing
 # [CALL_ID: …]` over `[Pasted text #1 +292 lines]`, herdr reading the agent idle —
 # until a human sent Enter, while 11-16 KB payloads on the same box at the same
-# hour landed. So between confirmation polls this reads the visible screen, and when
-# the box holds OUR payload (the nonce or a paste placeholder on the box line, text
-# that was not there before the submit) on two reads a settle apart, the REPL is not
-# busy or interrupted, and herdr does not read the agent working, it sends Enter
-# once. An Enter submits whatever the box holds, which is the one copy ever sent; on
+# hour landed. So after a grace period, and at most three times per delivery, this
+# reads the visible screen between confirmation polls, and when the box holds OUR
+# payload (the nonce or a paste placeholder on the box line, text that was not there
+# before the submit, and on a split delivery the body too) on two reads a settle
+# apart, the REPL is not busy, interrupted or scrolled back, and herdr explicitly
+# reads the agent idle or done, it sends Enter once. An Enter submits whatever the box holds, which is the one copy ever sent; on
 # an empty box it submits nothing. The transcript remains the only proof; the screen
 # only decides whether the Enter goes out. `retried_enter` reports it.
 #
@@ -172,10 +173,17 @@ FIRST_SETTLE="${HOTLINE_HERDR_FIRST_SETTLE:-1}"
 # CONFIRM_SLEEP's cadence (shared deliberately: same "poll a settling thing"
 # rationale) 20 tries is a 6s readiness budget.
 READY_TRIES="${HOTLINE_HERDR_READY_TRIES:-20}"
-# Confirmation polls between looks at the input box for a parked paste (20 = 6s at
-# the default cadence), and the wait between the two reads that must agree before
-# the corrective Enter goes out.
-PARKED_CHECK_TRIES="${HOTLINE_HERDR_PARKED_CHECK_TRIES:-20}"
+# When the input box is looked at for a parked paste. Not before the grace (27 polls,
+# 8s at the default cadence: a paste that submits normally has left the box by
+# then), then every PARKED_CHECK_TRIES polls (9s), at most PARKED_CHECKS times per
+# delivery; a budget shorter than the grace gets its one look at its end. Each look
+# is one screen read, so a remote delivery costs 1 baseline read + at most 4
+# transcript-poll hops + 3 reads when nothing parks (2 hops when the nonce lands in
+# the grace), plus a second read, a status probe, the Enter and one poll hop when
+# it does. PARKED_SETTLE separates the two reads that must agree before the Enter.
+PARKED_GRACE_TRIES="${HOTLINE_HERDR_PARKED_GRACE_TRIES:-27}"
+PARKED_CHECK_TRIES="${HOTLINE_HERDR_PARKED_CHECK_TRIES:-30}"
+PARKED_CHECKS="${HOTLINE_HERDR_PARKED_CHECKS:-3}"
 PARKED_SETTLE="${HOTLINE_HERDR_PARKED_SETTLE:-1}"
 # The follow-up budget, kept before first contact raises CONFIRM_TRIES: it is the
 # least the transcript gets after a corrective Enter.
@@ -378,6 +386,7 @@ fi
 # transcript, delivery would report confirmed, and the caller would then wait forever
 # for a protocol that never engaged.
 PROMPT_TEXT=$(cat "$PAYLOAD_FILE")
+SPLIT_DELIVERY=false
 # Codex has no slash-command parse to protect (dial.sh invokes the skill as a
 # `$hotline:…` mention, which works anywhere in the message), so it is never split.
 if [[ "$AGENT_KIND" != "codex" ]] && hotline_payload_needs_split_delivery "$PAYLOAD_FILE"; then
@@ -399,6 +408,7 @@ if [[ "$AGENT_KIND" != "codex" ]] && hotline_payload_needs_split_delivery "$PAYL
   # nothing was sent.
   PROMPT_SENT=true
   PROMPT_TEXT=$'\n'"$(sed -n '2,$p' "$PAYLOAD_FILE")"
+  SPLIT_DELIVERY=true
 fi
 
 # THE PAYLOAD GOES THROUGH herdr_cli_stdin, NOT herdr_cli. Locally the two are the
@@ -470,24 +480,67 @@ if [[ ${#TRANSCRIPTS[@]} -eq 0 ]]; then
   undelivered "submitted to herdr agent $AGENT but delivery is unconfirmable: no transcript path could be derived (need both --cwd and --session). Read the callee's transcript for call_id $CALL_ID before re-dialing — a re-dial would run the work order twice."
 fi
 
+# box_region <screen> → the live box's rows: from its glyph line (the line
+# input_box_content reads) down to the rule that closes it.
+box_region() {
+  printf '%s\n' "$1" | awk -v g="$REPL_BOX_GLYPH" -v nb="$REPL_BOX_NBSP" -v r=$'\xe2\x94\x80' '
+    { line[NR] = $0 }
+    index($0, g nb) == 1 { strict = NR }
+    index($0, g) == 1    { loose = NR }
+    END {
+      start = strict ? strict : loose
+      if (!start) exit
+      print line[start]
+      for (i = start + 1; i <= NR; i++) {
+        if (index(line[i], r) == 1) exit
+        print line[i]
+      }
+    }'
+}
+
+# The body's last non-blank line, leading blanks dropped, cut to 20 characters: a
+# line starts its own row in the box, so this prefix survives wrapping in any pane
+# wider than about 24 columns.
+BODY_TAIL=$(sed -n '2,$p' "$PAYLOAD_FILE" | grep -v '^[[:space:]]*$' | tail -1 \
+  | sed 's/^[[:space:]]*//' | cut -c1-20)
+
 # parked_box → echoes the box content and returns 0 when OUR payload sits
 # unsubmitted in the input box of an idle REPL. Any unreadable or ambiguous screen
 # is "not parked": a missed Enter costs the dial, a wrong one submits stray text.
+#
+# A SPLIT delivery needs the BODY in the box as well as the nonce: `pane send-text`
+# puts the nonce-bearing invocation line there before `agent prompt` pastes the
+# body, so the nonce alone may be a lost body, and an Enter on it would submit bare
+# ringing with no work order. The evidence is a `[Pasted text` placeholder in the
+# box or the body's last line drawn in it.
+#
+# A NARROW PANE FAILS SAFE: when the invocation line wraps so the nonce is not on the
+# glyph row, the nonce match misses, no Enter goes out, and the delivery is reported
+# undelivered exactly as it was before this check existed.
 parked_box() {
-  local box
+  local box region
   herdr_agent_screen "$AGENT" visible
   [[ -n "$HERDR_AGENT_SCREEN" ]] || return 1
+  # A scrolled viewport is not the live box (cmux-paste.sh refuses the same way).
+  [[ "$HERDR_AGENT_SCREEN" == *'Jump to bottom'* ]] && return 1
   repl_looks_busy "$HERDR_AGENT_SCREEN" && return 1
   repl_is_interrupted "$HERDR_AGENT_SCREEN" && return 1
   box=$(input_box_content "$HERDR_AGENT_SCREEN")
   [[ -n "$box" && "$box" != "$BASELINE_BOX" ]] || return 1
-  [[ "$box" == *"$CALL_ID"* || "$box" == *'[Pasted text'* ]] || return 1
+  if $SPLIT_DELIVERY; then
+    [[ "$box" == *"$CALL_ID"* ]] || return 1
+    region=$(box_region "$HERDR_AGENT_SCREEN")
+    [[ "$region" == *'[Pasted text'* || ( -n "$BODY_TAIL" && "$region" == *"$BODY_TAIL"* ) ]] || return 1
+  else
+    [[ "$box" == *"$CALL_ID"* || "$box" == *'[Pasted text'* ]] || return 1
+  fi
   printf '%s' "$box"
 }
 
-# Two reads a settle apart that agree, and herdr not reading the agent working: an
-# Enter still in flight behind a slow paste render would show up as one of the two
-# disagreeing or the agent starting its turn.
+# Two reads a settle apart that agree, and herdr EXPLICITLY reading the agent idle or
+# done: an Enter still in flight behind a slow paste render shows up as the reads
+# disagreeing or the agent starting its turn, and a failed `agent get` (a dropped ssh
+# hop) reads as an empty status, which is not permission.
 send_corrective_enter_if_parked() {
   local first second
   first=$(parked_box) || return 0
@@ -495,7 +548,7 @@ send_corrective_enter_if_parked() {
   second=$(parked_box) || return 0
   [[ "$first" == "$second" ]] || return 0
   herdr_agent_probe "$AGENT"
-  [[ "$HERDR_AGENT_STATUS" == "working" || "$HERDR_AGENT_STATUS" == "blocked" ]] && return 0
+  [[ "$HERDR_AGENT_STATUS" == "idle" || "$HERDR_AGENT_STATUS" == "done" ]] || return 0
   RETRIED_ENTER=true
   herdr_cli agent send-keys "$AGENT" Enter \
     || undelivered "submitted to herdr agent $AGENT; the payload sat unsubmitted in its input box and the one corrective Enter failed to send (${HERDR_CLI_ERR:-no diagnostic}). \`${HERDR_HOP}herdr agent attach $AGENT\` shows the box; do not re-dial, the payload is already there."
@@ -503,10 +556,13 @@ send_corrective_enter_if_parked() {
 
 RETRIED_ENTER=false
 REMAINING="$CONFIRM_TRIES"
+CHECKS_LEFT="$PARKED_CHECKS"
+NEXT_CHECK="$PARKED_GRACE_TRIES"
 while [[ "$REMAINING" -gt 0 ]]; do
   CHUNK="$REMAINING"
-  [[ "$RETRIED_ENTER" == false && "$PARKED_CHECK_TRIES" -gt 0 && "$PARKED_CHECK_TRIES" -lt "$CHUNK" ]] \
-    && CHUNK="$PARKED_CHECK_TRIES"
+  if [[ "$RETRIED_ENTER" == false && "$CHECKS_LEFT" -gt 0 && "$NEXT_CHECK" -lt "$CHUNK" ]]; then
+    CHUNK="$NEXT_CHECK"
+  fi
   if confirm_nonce "$CALL_ID" "$CHUNK" "$CONFIRM_SLEEP" "${TRANSCRIPTS[@]}"; then
     jq -nc --arg a "$AGENT" --arg s "${AGENT_STATUS:-unknown}" --argjson r "$RETRIED_ENTER" \
       '{delivered: true, sent: true, confirmed: "transcript", retried_enter: $r,
@@ -514,7 +570,9 @@ while [[ "$REMAINING" -gt 0 ]]; do
     exit 0
   fi
   REMAINING=$((REMAINING - CHUNK))
-  if [[ "$RETRIED_ENTER" == false ]]; then
+  if [[ "$RETRIED_ENTER" == false && "$CHECKS_LEFT" -gt 0 ]]; then
+    CHECKS_LEFT=$((CHECKS_LEFT - 1))
+    NEXT_CHECK="$PARKED_CHECK_TRIES"
     send_corrective_enter_if_parked
     if [[ "$RETRIED_ENTER" == true && "$REMAINING" -lt "$BASE_CONFIRM_TRIES" ]]; then
       REMAINING="$BASE_CONFIRM_TRIES"
