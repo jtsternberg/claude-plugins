@@ -28,6 +28,31 @@ out=$(dial "$t" "HERDR_PANE_ID=w1:p1" -- --target "$t/target" --mode work_order 
    && "$(jq -r '.placement' <<<"$out" 2>/dev/null)" == "side" ]]
 check "--transport herdr --placement side CONNECTS, reporting placement=side" $? \
   "out=$out stderr=$(cat "$t/err.txt")"
+[[ "$(jq -r '.retried_enter' <<<"$out" 2>/dev/null)" == "false" ]]
+check "…reporting retried_enter:false for a submit that landed on its own" $? "out=$out"
+
+# A first contact whose Enter was lost (tpq.284) connects on one corrective Enter,
+# and the dial JSON says it needed one.
+t=$(new_env)
+wrap_herdr_transcript "$t" unused
+out=$(dial "$t" "HERDR_PANE_ID=w1:p1" "HERDR_STUB_PROMPT_PARKS=1" -- --target "$t/target" \
+        --mode work_order --prompt "hi" --transport herdr --boot-timeout 5)
+[[ "$(jq -r '.status' <<<"$out" 2>/dev/null)" == "connected" \
+   && "$(jq -r '.retried_enter' <<<"$out" 2>/dev/null)" == "true" ]]
+check "a parked first contact CONNECTS after one Enter, reporting retried_enter:true" $? \
+  "out=$out stderr=$(cat "$t/err.txt") herdr calls: $(tr -d '\\' < "$t/herdr.log")"
+
+# …and when that Enter does not take either, the deliver error carries it.
+t=$(new_env)
+wrap_herdr_transcript "$t" unused
+out=$(dial "$t" "HERDR_PANE_ID=w1:p1" "HERDR_STUB_PROMPT_PARKS=1" "HERDR_STUB_ENTER_LOST=1" -- \
+        --target "$t/target" --mode work_order --prompt "hi" --transport herdr --boot-timeout 5)
+[[ "$(jq -r '.status' <<<"$out" 2>/dev/null)" == "error" \
+   && "$(jq -r '.stage' <<<"$out" 2>/dev/null)" == "deliver" \
+   && "$(jq -r '.sent' <<<"$out" 2>/dev/null)" == "true" \
+   && "$(jq -r '.retried_enter' <<<"$out" 2>/dev/null)" == "true" ]]
+check "an Enter that does not take → deliver error with sent:true and retried_enter:true" $? \
+  "out=$out"
 
 # …and a herdr dial that names NO placement reports SIDE, exactly as the identical
 # flagless dial does over cmux. `side` is dial.sh's default placement and it is the
@@ -555,6 +580,8 @@ check "…and working nothing around: no fallbacks at all" $? "out=$out"
 # nothing could prove.
 [[ "$(jq -r '.confirmed // "<absent>"' <<<"$out" 2>/dev/null)" == "transcript" ]]
 check "…and forwarding the delivery's proof tier (.confirmed), as the cmux path does" $? "out=$out"
+[[ "$(jq -r 'if has("retried_enter") then (.retried_enter|tostring) else "<absent>" end' <<<"$out" 2>/dev/null)" == "false" ]]
+check "…and whether it needed a corrective Enter (.retried_enter)" $? "out=$out"
 
 # The [FOLLOW_UP] ringing invocation, split like first contact: the invocation line
 # alone via `pane send-text`, the message via `agent prompt`. Submitted as one
@@ -880,6 +907,8 @@ cd_path=$(jq -r '.call_dir // empty' <<<"$out" 2>/dev/null)
 [[ -n "$cd_path" && "$(jq -r '.confirmed' <<<"$out" 2>/dev/null)" == "transcript" \
    && "$(jq -r '.delivery' <<<"$out" 2>/dev/null)" == "prompt" ]]
 check "a live agent → a call_dir with the delivery confirmed by transcript" $? "out=$out"
+[[ "$(jq -r '.retried_enter' <<<"$out" 2>/dev/null)" == "false" ]]
+check "…and retried_enter:false forwarded from the delivery" $? "out=$out"
 [[ "$(cat "$cd_path/transport.txt" 2>/dev/null)" == "herdr" \
    && "$(cat "$cd_path/herdr_agent.txt" 2>/dev/null)" == "hotline-r-live" \
    && "$(cat "$cd_path/keep_workspace.txt" 2>/dev/null)" == "true" \

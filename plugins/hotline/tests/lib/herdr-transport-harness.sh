@@ -110,6 +110,7 @@ export HOTLINE_HERDR_FIRST_SETTLE=0
 export HOTLINE_HERDR_READY_TRIES=2
 export HOTLINE_HERDR_FIRST_CONFIRM_TRIES=2
 export HOTLINE_HERDR_BLOCKED_SETTLE=0
+export HOTLINE_HERDR_PARKED_SETTLE=0
 # The caller may itself be running inside herdr (this suite's own session often
 # is). Strip that so pane resolution is decided by the case, not the machine — and
 # strip the hotline opt-ins for the same reason: a developer with
@@ -187,8 +188,14 @@ trap cleanup EXIT
 #   HERDR_STUB_WAIT_STATUS    the agent_status `agent wait` settles on (default:
 #                             HERDR_STUB_STATUS, else done)
 #   HERDR_STUB_SCREEN         file whose contents `agent read` returns as the agent's
-#                             screen (default: an idle claude input box)
+#                             screen (default: an idle claude input box, drawing
+#                             any unsubmitted text the box holds)
 #   HERDR_STUB_READ_FAIL=1    `agent read` returns a server error
+#   HERDR_STUB_PROMPT_PARKS=N the first N `agent prompt` calls lose their Enter: the
+#                             text stays in the input box, unsubmitted
+#   HERDR_STUB_SENDKEYS_FAIL=1 `agent send-keys` returns a server error
+#   HERDR_STUB_ENTER_LOST=1   `agent send-keys … Enter` is acknowledged but submits
+#                             nothing
 #   HERDR_STUB_AGENT_PANE     the pane_id `agent get` reports (default w1:p9) — what
 #                             a split delivery's `pane send-text` half addresses
 #   HERDR_STUB_NO_PANE_ID=1   `agent get` omits pane_id entirely
@@ -432,7 +439,15 @@ case "$1 ${2:-}" in
   "agent read")
     # PLAIN TEXT, not JSON — the real CLI prints the rendered screen.
     [[ "${HERDR_STUB_READ_FAIL:-}" == "1" ]] && err agent_read_failed "no such agent"
-    if [[ -n "${HERDR_STUB_SCREEN:-}" ]]; then cat "$HERDR_STUB_SCREEN"; else printf '\xe2\x9d\xaf\xc2\xa0\n'; fi
+    if [[ -n "${HERDR_STUB_SCREEN:-}" ]]; then cat "$HERDR_STUB_SCREEN"
+    elif [[ -s "$ST/box" ]]; then
+      # Unsubmitted text, drawn as Claude Code draws it: the first line after the
+      # glyph, the rest collapsed into a paste placeholder on the next row.
+      printf '\xe2\x9d\xaf\xc2\xa0%s\n' "$(head -1 "$ST/box")"
+      _rest=$(( $(wc -l < "$ST/box") ))
+      [[ "$_rest" -gt 0 ]] && printf '  [Pasted text #1 +%s lines]\n' "$_rest"
+      printf '  \xe2\x8f\xb5\xe2\x8f\xb5 bypass permissions on (shift+tab to cycle)\n'
+    else printf '\xe2\x9d\xaf\xc2\xa0\n'; fi
     exit 0 ;;
 
   "pane send-text")
@@ -445,6 +460,14 @@ case "$1 ${2:-}" in
 
   "agent prompt")
     [[ "${HERDR_STUB_PROMPT_FAIL:-}" == "1" ]] && err agent_prompt_failed "no such agent"
+    # The lost Enter: the text lands in the box and stays there, unsubmitted.
+    PROMPTS=0; [[ -f "$ST/prompts" ]] && PROMPTS=$(cat "$ST/prompts")
+    PROMPTS=$((PROMPTS + 1)); echo "$PROMPTS" > "$ST/prompts"
+    if [[ "$PROMPTS" -le "${HERDR_STUB_PROMPT_PARKS:-0}" ]]; then
+      printf '%s' "$4" >> "$ST/box"
+      echo '{"id":"cli:agent:prompt","result":{"submitted":true}}'
+      exit 0
+    fi
     if [[ -n "${HERDR_STUB_TRANSCRIPT:-}" ]]; then
       mkdir -p "$(dirname "$HERDR_STUB_TRANSCRIPT")"
       jq -nc --arg t "$(cat "$ST/box" 2>/dev/null || true)$4" \
@@ -454,6 +477,29 @@ case "$1 ${2:-}" in
     fi
     rm -f "$ST/box"
     echo '{"id":"cli:agent:prompt","result":{"submitted":true}}'
+    exit 0 ;;
+
+  "agent send-keys")
+    # Enter submits whatever the box holds, as Claude Code does; an empty box
+    # submits nothing.
+    [[ "${HERDR_STUB_SENDKEYS_FAIL:-}" == "1" ]] && err agent_send_keys_failed "no such agent"
+    shift 3
+    for _k in "$@"; do
+      case "$_k" in
+        [Ee]nter)
+          if [[ -s "$ST/box" && "${HERDR_STUB_ENTER_LOST:-}" != "1" ]]; then
+            if [[ -n "${HERDR_STUB_TRANSCRIPT:-}" ]]; then
+              mkdir -p "$(dirname "$HERDR_STUB_TRANSCRIPT")"
+              jq -nc --arg t "$(cat "$ST/box")" \
+                     --arg sid "$(cat "$ST/session_id" 2>/dev/null || echo stub-session)" \
+                '{type:"user",isSidechain:false,sessionId:$sid,message:{content:$t}}' \
+                >> "$HERDR_STUB_TRANSCRIPT"
+            fi
+            rm -f "$ST/box"
+          fi ;;
+      esac
+    done
+    echo '{"id":"cli:agent:send-keys","result":{"type":"ok"}}'
     exit 0 ;;
 
   "agent focus")
@@ -623,7 +669,7 @@ wrap_herdr_transcript() {  # wrap_herdr_transcript <scratch> <fallback-session-i
   mkdir -p "$t/binsrc"; make_herdr_stub "$t/binsrc"; mv "$t/binsrc/herdr" "$t/bin/herdr-real"
   cat > "$t/bin/herdr" <<STUBW
 #!/usr/bin/env bash
-if [[ "\$1 \${2:-}" == "agent prompt" ]]; then
+if [[ "\$1 \${2:-}" == "agent prompt" || "\$1 \${2:-}" == "agent send-keys" ]]; then
   SID=\$(cat "\$HERDR_STATE/session_id" 2>/dev/null || echo "$fallback")
   export HERDR_STUB_TRANSCRIPT="$t/home/.claude/projects/$(encode_cwd "$(cd "$t/target" && pwd -P)")/\$SID.jsonl"
 fi

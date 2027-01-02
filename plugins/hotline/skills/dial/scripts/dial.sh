@@ -1798,8 +1798,8 @@ CALLEE_ENV_PATH=""
 # for a remote call and OMITTED otherwise, so a local dial's JSON keeps exactly the
 # keys it has always had — `ssh <remote_target> herdr pane close <remote_pane>`.
 REMOTE_PANE_OUT=""
-# How much the delivery had to work to land. Present only where cmux-paste.sh actually
-# reported them — the surface-reuse path — and OMITTED elsewhere, like every other
+# How much the delivery had to work to land. Present only where the delivery script
+# actually reported them — cmux surface reuse, and herdr — and OMITTED elsewhere, like every other
 # optional field above: a headless call has no screen to confirm against, so a `false`
 # there would be an assertion rather than a reading. `confirmed` names the tier that
 # proved it (transcript is definitive, screen is inference); `retried_enter` says the
@@ -2065,8 +2065,11 @@ if ! $FIRST_CONTACT && [[ "$TRANSPORT" == "herdr" ]]; then
     # call_dir first would read a failed delivery as a successful one.
     if [[ "$(jq -r '.undelivered // false' <<<"$REUSE" 2>/dev/null)" == "true" ]]; then
       CALL_DIR=$(jq -r '.call_dir // empty' <<<"$REUSE" 2>/dev/null)
+      REUSE_EXTRA=$(jq -c 'if has("retried_enter") then {retried_enter} else {} end' <<<"$REUSE" 2>/dev/null)
+      [[ -n "$REUSE_EXTRA" ]] || REUSE_EXTRA='{}'
       emit_error deliver "the follow-up was submitted to herdr agent $SURFACE_REF but could not be confirmed: $(reason_full "$REUSE")" \
-        "The agent is live and may ALREADY have the message; $(jq -r '.prompt_file // "the prompt file"' <<<"$REUSE" 2>/dev/null) still holds it. Read the callee's transcript for the call_id, or \`herdr agent attach $SURFACE_REF\`, before doing anything. See references/error-recovery.md § herdr Failures. Do NOT re-dial — that would deliver it twice."
+        "The agent is live and may ALREADY have the message; $(jq -r '.prompt_file // "the prompt file"' <<<"$REUSE" 2>/dev/null) still holds it. Read the callee's transcript for the call_id, or \`herdr agent attach $SURFACE_REF\`, before doing anything. See references/error-recovery.md § herdr Failures. Do NOT re-dial — that would deliver it twice." \
+        "$REUSE_EXTRA"
     fi
 
     REUSE_DIR=$(jq -r '.call_dir // empty' <<<"$REUSE" 2>/dev/null)
@@ -2077,6 +2080,7 @@ if ! $FIRST_CONTACT && [[ "$TRANSPORT" == "herdr" ]]; then
       # twin above emits it, and a reader comparing two transports cannot tell a
       # missing field from an unproven delivery.
       DELIVERY_CONFIRMED=$(jq -r '.confirmed // empty' <<<"$REUSE" 2>/dev/null)
+      DELIVERY_RETRIED=$(jq -r 'if has("retried_enter") then (.retried_enter|tostring) else "" end' <<<"$REUSE" 2>/dev/null)
       [[ -s "$CALL_DIR/call_id.txt" ]] && CALL_ID_OUT=$(cat "$CALL_DIR/call_id.txt")
       # The agent is unchanged (that is the point), but bump last_contact /
       # exchange_count and record this turn's nonce and call dir — the dir is what
@@ -2553,11 +2557,17 @@ if [[ "$TRANSPORT" == "herdr" && -s "$CALL_DIR/pending_paste.md" ]]; then
       bash "$DIAL_SCRIPTS/session-cache.sh" forget "$TARGET_PATH" \
         --caller-session "$MY_SESSION_ID" >/dev/null 2>&1 || true
     fi
+    # retried_enter rides along when the delivery reported one: it says whether the
+    # payload was seen parked in the box and given its one corrective Enter.
+    DELIVERY_EXTRA=$(jq -c --argjson sent "$DELIVERY_SENT" \
+      '{sent: $sent} + (if has("retried_enter") then {retried_enter} else {} end)' <<<"$DELIVERY" 2>/dev/null)
+    [[ -n "$DELIVERY_EXTRA" ]] || DELIVERY_EXTRA="{\"sent\": $DELIVERY_SENT}"
     emit_error deliver "the herdr callee booted but the prompt never landed in it: $(reason_full "$DELIVERY")" \
       "\$call_dir/pending_paste.md still holds the prompt, and the agent is still live — \`herdr agent attach $HERDR_AGENT_REF\` to see its state. This error's own \`sent\` field is $DELIVERY_SENT: when it is true the callee may have received the payload after the confirmation window, so do NOT re-dial blindly — read its transcript for the call_id first. See references/error-recovery.md § herdr Failures, which covers this case (§ Delivery describes the cmux paste)." \
-      "{\"sent\": $DELIVERY_SENT}"
+      "$DELIVERY_EXTRA"
   fi
   rm -f "$CALL_DIR/pending_paste.md"
+  DELIVERY_RETRIED=$(jq -r 'if has("retried_enter") then (.retried_enter|tostring) else "" end' <<<"$DELIVERY" 2>/dev/null)
   # The codex thread id exists now, so this is where the call is registered — the
   # step wait-for-session.sh performs for a claude callee (see step 6).
   if [[ "$AGENT_KIND" == "codex" ]]; then

@@ -90,11 +90,23 @@
 # (claude-plugins-fvhx). See DELIVER below for the two writes; WHEN to split is
 # repl-state.sh's call, shared with cmux-paste.sh.
 #
-# WHAT THIS DELIBERATELY DOES NOT DO: retry the submit. A prevention-only fix leaves
-# no path to a double-run. Re-sending after an unconfirmed submit cannot be made
-# safe from here — an absent transcript does not distinguish "lost" from "sitting
-# unsubmitted in the input box", and re-sending into the second case welds a second
-# copy of the work order onto the first.
+# THE PAYLOAD IS NEVER RE-SENT. An absent transcript does not distinguish "lost"
+# from "sitting unsubmitted in the input box", and re-sending into the second case
+# welds a second copy of the work order onto the first.
+#
+# A PARKED PASTE GETS ONE CORRECTIVE ENTER (tpq.284). `agent prompt` writes the paste
+# and its Enter in one ordered submission, and a large paste into a slow TUI can
+# swallow that Enter: live on a memory-starved host (herdr 0.9.5, CC 2.1.358), five
+# first contacts of 40-46 KB in a row sat in the box — `❯ /hotline:hotline-ringing
+# [CALL_ID: …]` over `[Pasted text #1 +292 lines]`, herdr reading the agent idle —
+# until a human sent Enter, while 11-16 KB payloads on the same box at the same
+# hour landed. So between confirmation polls this reads the visible screen, and when
+# the box holds OUR payload (the nonce or a paste placeholder on the box line, text
+# that was not there before the submit) on two reads a settle apart, the REPL is not
+# busy or interrupted, and herdr does not read the agent working, it sends Enter
+# once. An Enter submits whatever the box holds, which is the one copy ever sent; on
+# an empty box it submits nothing. The transcript remains the only proof; the screen
+# only decides whether the Enter goes out. `retried_enter` reports it.
 #
 # THE PAYLOAD IS ON ARGV, and that is a real (bounded) exposure worth naming.
 # `herdr agent prompt <target> <text>` takes its text as a positional argument and
@@ -160,6 +172,14 @@ FIRST_SETTLE="${HOTLINE_HERDR_FIRST_SETTLE:-1}"
 # CONFIRM_SLEEP's cadence (shared deliberately: same "poll a settling thing"
 # rationale) 20 tries is a 6s readiness budget.
 READY_TRIES="${HOTLINE_HERDR_READY_TRIES:-20}"
+# Confirmation polls between looks at the input box for a parked paste (20 = 6s at
+# the default cadence), and the wait between the two reads that must agree before
+# the corrective Enter goes out.
+PARKED_CHECK_TRIES="${HOTLINE_HERDR_PARKED_CHECK_TRIES:-20}"
+PARKED_SETTLE="${HOTLINE_HERDR_PARKED_SETTLE:-1}"
+# The follow-up budget, kept before first contact raises CONFIRM_TRIES: it is the
+# least the transcript gets after a corrective Enter.
+BASE_CONFIRM_TRIES="$CONFIRM_TRIES"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -186,9 +206,12 @@ HERDR_HOP=""
 if hotline_remote_active; then HERDR_HOP="ssh $(hotline_remote_target) "; fi
 
 PROMPT_SENT=false
+# "" until the claude transcript path starts confirming; true/false from then on.
+RETRIED_ENTER=""
 undelivered() {  # undelivered <reason> [sent]
-  jq -nc --arg reason "$1" --argjson sent "${2:-$PROMPT_SENT}" \
-    '{delivered: false, sent: $sent, reason: $reason}'
+  jq -nc --arg reason "$1" --argjson sent "${2:-$PROMPT_SENT}" --arg r "$RETRIED_ENTER" \
+    '{delivered: false, sent: $sent, reason: $reason}
+     + (if $r == "" then {} else {retried_enter: ($r == "true")} end)'
   exit 0
 }
 
@@ -318,6 +341,14 @@ confirm_nonce() {  # confirm_nonce <nonce> <tries> <sleep> <path>...
   fi
 }
 
+# What the input box held before this submit. Text already there is not ours, and
+# the corrective Enter below must never submit it.
+BASELINE_BOX=""
+if [[ "$AGENT_KIND" != "codex" ]]; then
+  herdr_agent_screen "$AGENT" visible
+  BASELINE_BOX=$(input_box_content "$HERDR_AGENT_SCREEN")
+fi
+
 # --- Deliver. ---------------------------------------------------------------
 # ONE submit for an ordinary payload; TWO writes for a slash command that has a body
 # beneath it (see the header for why one would lose the whole work order). The
@@ -439,11 +470,59 @@ if [[ ${#TRANSCRIPTS[@]} -eq 0 ]]; then
   undelivered "submitted to herdr agent $AGENT but delivery is unconfirmable: no transcript path could be derived (need both --cwd and --session). Read the callee's transcript for call_id $CALL_ID before re-dialing — a re-dial would run the work order twice."
 fi
 
-if confirm_nonce "$CALL_ID" "$CONFIRM_TRIES" "$CONFIRM_SLEEP" \
-     "${TRANSCRIPTS[@]}"; then
-  jq -nc --arg a "$AGENT" --arg s "${AGENT_STATUS:-unknown}" \
-    '{delivered: true, sent: true, confirmed: "transcript", agent: $a, agent_status: $s}'
-  exit 0
-fi
+# parked_box → echoes the box content and returns 0 when OUR payload sits
+# unsubmitted in the input box of an idle REPL. Any unreadable or ambiguous screen
+# is "not parked": a missed Enter costs the dial, a wrong one submits stray text.
+parked_box() {
+  local box
+  herdr_agent_screen "$AGENT" visible
+  [[ -n "$HERDR_AGENT_SCREEN" ]] || return 1
+  repl_looks_busy "$HERDR_AGENT_SCREEN" && return 1
+  repl_is_interrupted "$HERDR_AGENT_SCREEN" && return 1
+  box=$(input_box_content "$HERDR_AGENT_SCREEN")
+  [[ -n "$box" && "$box" != "$BASELINE_BOX" ]] || return 1
+  [[ "$box" == *"$CALL_ID"* || "$box" == *'[Pasted text'* ]] || return 1
+  printf '%s' "$box"
+}
 
+# Two reads a settle apart that agree, and herdr not reading the agent working: an
+# Enter still in flight behind a slow paste render would show up as one of the two
+# disagreeing or the agent starting its turn.
+send_corrective_enter_if_parked() {
+  local first second
+  first=$(parked_box) || return 0
+  sleep "$PARKED_SETTLE"
+  second=$(parked_box) || return 0
+  [[ "$first" == "$second" ]] || return 0
+  herdr_agent_probe "$AGENT"
+  [[ "$HERDR_AGENT_STATUS" == "working" || "$HERDR_AGENT_STATUS" == "blocked" ]] && return 0
+  RETRIED_ENTER=true
+  herdr_cli agent send-keys "$AGENT" Enter \
+    || undelivered "submitted to herdr agent $AGENT; the payload sat unsubmitted in its input box and the one corrective Enter failed to send (${HERDR_CLI_ERR:-no diagnostic}). \`${HERDR_HOP}herdr agent attach $AGENT\` shows the box; do not re-dial, the payload is already there."
+}
+
+RETRIED_ENTER=false
+REMAINING="$CONFIRM_TRIES"
+while [[ "$REMAINING" -gt 0 ]]; do
+  CHUNK="$REMAINING"
+  [[ "$RETRIED_ENTER" == false && "$PARKED_CHECK_TRIES" -gt 0 && "$PARKED_CHECK_TRIES" -lt "$CHUNK" ]] \
+    && CHUNK="$PARKED_CHECK_TRIES"
+  if confirm_nonce "$CALL_ID" "$CHUNK" "$CONFIRM_SLEEP" "${TRANSCRIPTS[@]}"; then
+    jq -nc --arg a "$AGENT" --arg s "${AGENT_STATUS:-unknown}" --argjson r "$RETRIED_ENTER" \
+      '{delivered: true, sent: true, confirmed: "transcript", retried_enter: $r,
+        agent: $a, agent_status: $s}'
+    exit 0
+  fi
+  REMAINING=$((REMAINING - CHUNK))
+  if [[ "$RETRIED_ENTER" == false ]]; then
+    send_corrective_enter_if_parked
+    if [[ "$RETRIED_ENTER" == true && "$REMAINING" -lt "$BASE_CONFIRM_TRIES" ]]; then
+      REMAINING="$BASE_CONFIRM_TRIES"
+    fi
+  fi
+done
+
+if [[ "$RETRIED_ENTER" == true ]]; then
+  undelivered "submitted to herdr agent $AGENT; the payload sat unsubmitted in its input box, one corrective Enter was sent, and nonce $CALL_ID still never appeared in the callee's transcript (${TRANSCRIPTS[*]}). \`${HERDR_HOP}herdr agent attach $AGENT\` shows the box. Read the transcript yourself before re-dialing; no further Enter will be sent."
+fi
 undelivered "submitted to herdr agent $AGENT but nonce $CALL_ID never appeared in the callee's transcript (${TRANSCRIPTS[*]}) within the confirmation budget. There is no screen fallback for herdr — a claude REPL runs on the terminal's alternate screen, so herdr's scrollback cannot see what the transcript missed. Read the transcript yourself before re-dialing."

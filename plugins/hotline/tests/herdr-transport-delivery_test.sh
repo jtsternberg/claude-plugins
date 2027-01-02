@@ -148,6 +148,159 @@ out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
    && "$(jq -r '.sent' <<<"$out" 2>/dev/null)" == "true" ]] \
   && [[ "$(jq -r '.reason' <<<"$out" 2>/dev/null)" == *"no screen fallback"* ]]
 check "submitted but never confirmed → sent:TRUE and an honest 'no screen fallback' reason" $? "out=$out"
+! grep -q 'send-keys' "$t/herdr.log" 2>/dev/null
+check "…and an EMPTY box after the submit gets no corrective Enter" $? \
+  "herdr calls: $(cat "$t/herdr.log" 2>/dev/null)"
+
+# --- A paste whose Enter was lost gets ONE corrective Enter (tpq.284) ---------
+# Live on a memory-starved host, 2027-01-02: five first contacts in a row left the work order
+# pasted in the callee's box (`❯ /hotline:hotline-ringing [CALL_ID: …]` over
+# `[Pasted text #1 +292 lines]`, agent idle) until a human sent Enter. An Enter on
+# that box submits the one copy of the payload that was ever sent; the payload
+# itself is never re-sent.
+t=$(new_env)
+SID="herdr-park-1"; NONCE="aa11bb22cc33dd44"
+TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
+{ printf '/hotline:hotline-ringing [CALL_ID: %s] [MODE: work_order]\n' "$NONCE"
+  printf 'line one\nline two\nline three\n'; } > "$t/payload.md"
+printf '%s' "$SID" > "$t/state/session_id"
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_TRANSCRIPT="$TRANS" \
+      HERDR_STUB_PROMPT_PARKS=1 \
+      bash "$HERDR_PROMPT" --agent hotline-p-1 --payload-file "$t/payload.md" \
+        --call-id "$NONCE" --cwd "$t/target" --session "$SID" --first-contact 2>/dev/null)
+log=$(tr -d '\\' < "$t/herdr.log")
+[[ "$(jq -r '.delivered' <<<"$out" 2>/dev/null)" == "true" \
+   && "$(jq -r '.confirmed' <<<"$out" 2>/dev/null)" == "transcript" \
+   && "$(jq -r '.retried_enter' <<<"$out" 2>/dev/null)" == "true" ]]
+check "first contact parked in the box → one Enter, then confirmed by transcript, retried_enter:true" $? \
+  "out=$out herdr calls: $log"
+[[ "$(grep -c 'agent send-keys hotline-p-1 Enter' <<<"$log")" == "1" \
+   && "$(grep -c 'agent prompt' <<<"$log")" == "1" ]]
+check "…exactly one Enter and exactly one submit of the payload" $? "herdr calls: $log"
+[[ "$(grep -n 'agent send-keys' <<<"$log" | head -1 | cut -d: -f1)" -gt \
+   "$(grep -n 'agent prompt' <<<"$log" | head -1 | cut -d: -f1)" ]]
+check "…and the Enter comes after the submit, never before" $? "herdr calls: $log"
+
+# A follow-up goes through the same submit, so it gets the same rescue.
+t=$(new_env)
+SID="herdr-park-2"; NONCE="bb22cc33dd44ee55"
+TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
+printf '[CALL_ID: %s]\nfollow-up\nsecond line\n' "$NONCE" > "$t/payload.md"
+printf '%s' "$SID" > "$t/state/session_id"
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_TRANSCRIPT="$TRANS" \
+      HERDR_STUB_PROMPT_PARKS=1 \
+      bash "$HERDR_PROMPT" --agent hotline-p-2 --payload-file "$t/payload.md" \
+        --call-id "$NONCE" --cwd "$t/target" --session "$SID" 2>/dev/null)
+[[ "$(jq -r '.delivered' <<<"$out" 2>/dev/null)" == "true" \
+   && "$(jq -r '.retried_enter' <<<"$out" 2>/dev/null)" == "true" ]]
+check "a parked FOLLOW-UP is rescued the same way" $? "out=$out"
+
+# A clean delivery says so, and sends no keys at all.
+t=$(new_env)
+SID="herdr-park-3"; NONCE="cc33dd44ee55ff66"
+TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
+printf '[CALL_ID: %s]\nwork\n' "$NONCE" > "$t/payload.md"
+printf '%s' "$SID" > "$t/state/session_id"
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_TRANSCRIPT="$TRANS" \
+      bash "$HERDR_PROMPT" --agent hotline-p-3 --payload-file "$t/payload.md" \
+        --call-id "$NONCE" --cwd "$t/target" --session "$SID" --first-contact 2>/dev/null)
+[[ "$(jq -r '.delivered' <<<"$out" 2>/dev/null)" == "true" \
+   && "$(jq -r '.retried_enter' <<<"$out" 2>/dev/null)" == "false" ]] \
+  && ! grep -q 'send-keys' "$t/herdr.log"
+check "a delivery that lands on its own reports retried_enter:false and sends no keys" $? \
+  "out=$out herdr calls: $(tr -d '\\' < "$t/herdr.log")"
+
+# Parked, Enter sent, and STILL nothing lands: undelivered, sent:true, and never a
+# second Enter.
+t=$(new_env)
+SID="herdr-park-4"; NONCE="dd44ee55ff66aa77"
+TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
+printf '[CALL_ID: %s]\nwork\nmore\n' "$NONCE" > "$t/payload.md"
+printf '%s' "$SID" > "$t/state/session_id"
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_TRANSCRIPT="$TRANS" \
+      HERDR_STUB_PROMPT_PARKS=1 HERDR_STUB_ENTER_LOST=1 \
+      bash "$HERDR_PROMPT" --agent hotline-p-4 --payload-file "$t/payload.md" \
+        --call-id "$NONCE" --cwd "$t/target" --session "$SID" --first-contact 2>/dev/null)
+[[ "$(jq -r '.delivered' <<<"$out" 2>/dev/null)" == "false" \
+   && "$(jq -r '.sent' <<<"$out" 2>/dev/null)" == "true" \
+   && "$(jq -r '.retried_enter' <<<"$out" 2>/dev/null)" == "true" ]] \
+  && [[ "$(grep -c 'send-keys' "$t/herdr.log")" == "1" ]]
+check "an Enter that does not take → undelivered sent:true retried_enter:true, no second Enter" $? \
+  "out=$out herdr calls: $(tr -d '\\' < "$t/herdr.log")"
+
+# The Enter keystroke itself failing is reported, not papered over.
+t=$(new_env)
+SID="herdr-park-5"; NONCE="ee55ff66aa77bb88"
+TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
+printf '[CALL_ID: %s]\nwork\nmore\n' "$NONCE" > "$t/payload.md"
+printf '%s' "$SID" > "$t/state/session_id"
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_TRANSCRIPT="$TRANS" \
+      HERDR_STUB_PROMPT_PARKS=1 HERDR_STUB_SENDKEYS_FAIL=1 \
+      bash "$HERDR_PROMPT" --agent hotline-p-5 --payload-file "$t/payload.md" \
+        --call-id "$NONCE" --cwd "$t/target" --session "$SID" --first-contact 2>/dev/null)
+[[ "$(jq -r '.delivered' <<<"$out" 2>/dev/null)" == "false" \
+   && "$(jq -r '.sent' <<<"$out" 2>/dev/null)" == "true" \
+   && "$(jq -r '.reason' <<<"$out" 2>/dev/null)" == *"Enter"* ]]
+check "a corrective Enter that fails to send → undelivered sent:true, saying so" $? "out=$out"
+
+# herdr reading the agent as WORKING means the payload already left the box: no Enter.
+t=$(new_env)
+SID="herdr-park-6"; NONCE="ff66aa77bb88cc99"
+TRANS="$t/home/.claude/projects/$(encode_cwd "$t/target")/$SID.jsonl"
+printf '[CALL_ID: %s]\nwork\nmore\n' "$NONCE" > "$t/payload.md"
+printf '%s' "$SID" > "$t/state/session_id"
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_TRANSCRIPT="$TRANS" \
+      HERDR_STUB_PROMPT_PARKS=1 HERDR_STUB_STATUS=working \
+      bash "$HERDR_PROMPT" --agent hotline-p-6 --payload-file "$t/payload.md" \
+        --call-id "$NONCE" --cwd "$t/target" --session "$SID" --first-contact 2>/dev/null)
+! grep -q 'send-keys' "$t/herdr.log" 2>/dev/null
+check "box shows the paste but herdr reads the agent WORKING → no Enter" $? \
+  "out=$out herdr calls: $(tr -d '\\' < "$t/herdr.log")"
+
+# A busy screen (a turn in flight) is not a parked paste either.
+t=$(new_env)
+SID="herdr-park-7"; NONCE="aa77bb88cc99dd00"
+printf '[CALL_ID: %s]\nwork\nmore\n' "$NONCE" > "$t/payload.md"
+printf '%s' "$SID" > "$t/state/session_id"
+{ printf '\xe2\x9d\xaf\xc2\xa0[CALL_ID: %s]\n' "$NONCE"
+  printf '  [Pasted text #1 +2 lines]\n✢ Elucidating… (3s · thinking)\n  esc to interrupt\n'; } > "$t/busy.txt"
+# Empty box before the submit, the busy screen after it, so only the busy check
+# can be what holds the Enter back.
+printf '\xe2\x9d\xaf\xc2\xa0\n' > "$t/screen.txt"
+mv "$t/bin/herdr" "$t/bin/herdr-real"
+cat > "$t/bin/herdr" <<STUBW
+#!/usr/bin/env bash
+[[ "\$1 \${2:-}" == "agent prompt" ]] && cp "$t/busy.txt" "$t/screen.txt"
+exec bash "$t/bin/herdr-real" "\$@"
+STUBW
+chmod +x "$t/bin/herdr"
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_SCREEN="$t/screen.txt" \
+      bash "$HERDR_PROMPT" --agent hotline-p-7 --payload-file "$t/payload.md" \
+        --call-id "$NONCE" --cwd "$t/target" --session "$SID" 2>/dev/null)
+! grep -q 'send-keys' "$t/herdr.log" 2>/dev/null
+check "a busy screen (esc to interrupt) → no Enter" $? \
+  "out=$out herdr calls: $(tr -d '\\' < "$t/herdr.log")"
+
+# Box text that was there BEFORE the submit is not ours; an Enter would submit it.
+t=$(new_env)
+SID="herdr-park-8"; NONCE="bb88cc99dd00ee11"
+printf '[CALL_ID: %s]\nwork\nmore\n' "$NONCE" > "$t/payload.md"
+printf '%s' "$SID" > "$t/state/session_id"
+printf '\xe2\x9d\xaf\xc2\xa0[Pasted text #4 +9 lines]\n' > "$t/stale.txt"
+out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
+      HERDR_STATE="$t/state" HERDR_STUB_AGENT_ANY=1 HERDR_STUB_SCREEN="$t/stale.txt" \
+      bash "$HERDR_PROMPT" --agent hotline-p-8 --payload-file "$t/payload.md" \
+        --call-id "$NONCE" --cwd "$t/target" --session "$SID" 2>/dev/null)
+! grep -q 'send-keys' "$t/herdr.log" 2>/dev/null
+check "box text unchanged from before the submit is not ours → no Enter" $? \
+  "out=$out herdr calls: $(tr -d '\\' < "$t/herdr.log")"
 
 # --- A slash command with a body is delivered in TWO writes (claude-plugins-fvhx) --
 # One atomic `agent prompt` collapses the multi-line paste, the invocation stops being
@@ -419,8 +572,8 @@ out=$(env PATH="$t/bin:$PATH" HOME="$t/home" HERDR_LOG="$t/herdr.log" \
       bash "$HERDR_PROMPT" --agent hotline-t-4 --payload-file "$t/payload.md" \
         --call-id n-t4 --cwd "$t/target" --session s-t4 2>/dev/null)
 [[ "$(jq -r '.sent' <<<"$out" 2>/dev/null)" == "true" ]] \
-  && ! grep -q 'agent read' "$t/herdr.log" 2>/dev/null
-check "without --first-contact no screen is read at all (the gate is the opening one)" $? \
+  && [[ "$(jq -r '.reason' <<<"$out" 2>/dev/null)" != *"TRUST DIALOG"* ]]
+check "without --first-contact the trust-dialog gate does not refuse (the gate is the opening one)" $? \
   "out=$out herdr calls: $(tr -d '\\' < "$t/herdr.log")"
 
 # THE NARROW PANE, end to end. Same dialog, reflowed by a ~16-column pane, and it must

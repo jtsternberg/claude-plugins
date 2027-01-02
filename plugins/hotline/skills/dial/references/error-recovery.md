@@ -454,6 +454,10 @@ would be a lie they discover hours later. Report `.detail` and `.recovery` as-is
   full-screen alternate-screen TUI, and rows that leave the alternate screen never
   enter herdr's scrollback — so `agent read` cannot confirm what the transcript
   missed, and hotline reports "unconfirmed" instead of scraping something weaker.
+- The visible screen does decide one thing: when the box still holds the payload
+  (the nonce or `[Pasted text` on the box line, agent idle), hotline sends ONE
+  corrective Enter and keeps polling the transcript. The error then carries
+  `retried_enter: true`, and no second Enter follows. Never re-send the payload.
 - The payload is still in `<call_dir>/pending_paste.md` and the agent is still live:
   `herdr agent attach <name>` (the name is in `<call_dir>/herdr_agent.txt` and in
   `.surface_ref`). **The error itself carries `sent`** — when it is `true` the callee

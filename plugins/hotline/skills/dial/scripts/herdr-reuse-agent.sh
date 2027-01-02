@@ -294,7 +294,9 @@ if [[ "$(jq -r '.delivered // false' <<<"$DELIVERY" 2>/dev/null)" != "true" ]]; 
     # runs twice. The call dir and pending_paste.md stay put — that prompt is the
     # only copy left, and it is what a human needs in order to decide.
     jq -nc --arg reason "$DELIVERY_REASON" --arg dir "$CALL_DIR" --arg pf "$PAYLOAD_FILE" \
-      '{undelivered: true, reason: $reason, call_dir: $dir, prompt_file: $pf}'
+      --arg r "$(jq -r 'if has("retried_enter") then (.retried_enter|tostring) else "" end' <<<"$DELIVERY" 2>/dev/null)" \
+      '{undelivered: true, reason: $reason, call_dir: $dir, prompt_file: $pf}
+       + (if $r == "" then {} else {retried_enter: ($r == "true")} end)'
     exit 0
   fi
   # Nothing reached the callee (a name that stopped resolving between the probe
@@ -316,5 +318,7 @@ rm -f "$PAYLOAD_FILE"
 
 jq -nc --arg dir "$CALL_DIR" --arg agent "$AGENT" --arg st "$AGENT_STATUS" \
   --arg confirmed "$(jq -r '.confirmed // empty' <<<"$DELIVERY" 2>/dev/null)" \
+  --arg r "$(jq -r 'if has("retried_enter") then (.retried_enter|tostring) else "" end' <<<"$DELIVERY" 2>/dev/null)" \
   '{call_dir: $dir, delivery: "prompt", confirmed: $confirmed,
-    agent: $agent, agent_status: $st}'
+    agent: $agent, agent_status: $st}
+   + (if $r == "" then {} else {retried_enter: ($r == "true")} end)'
